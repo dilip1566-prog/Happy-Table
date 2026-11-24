@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAdmin } from '../../admin/context'
-import { DEMO_ADMIN_HINT, USE_MOCK } from '../../data'
 import { isValidEmail } from '../../lib/validate'
 import { Banner, Button, Field, inputClass } from '../../components/ui'
 
@@ -112,25 +111,6 @@ export default function SuperAdminLogin() {
             {error}
           </Banner>
         </div>
-
-        {USE_MOCK && DEMO_ADMIN_HINT && (
-          <div className="rounded-card border border-line bg-sunken p-4">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-              Demo platform admin
-            </p>
-            <p className="tabular text-[13px] text-ink-soft">
-              {DEMO_ADMIN_HINT.email}
-            </p>
-            <p className="tabular text-[13px] text-ink-soft">
-              {DEMO_ADMIN_HINT.password}
-            </p>
-            <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">
-              Demo only. With Firebase connected this checks a{' '}
-              <code>platformAdmins</code> document that no client can write,
-              and the security rules check it again on every read.
-            </p>
-          </div>
-        )}
 
         {/* The wrong-door case, answered before they try their password. */}
         <p className="mt-6 text-center text-[12px] leading-relaxed text-ink-faint">

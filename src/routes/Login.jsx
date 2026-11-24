@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/context'
-import { USE_MOCK, subscribe } from '../data'
 import { useRestaurant } from '../tenant/context'
 import { roleLabel } from '../auth/permissions'
 import { isValidEmail } from '../lib/validate'
@@ -182,72 +181,6 @@ export default function Login() {
               </Button>
             </Link>
           )}
-        </div>
-
-        {USE_MOCK && <DemoAccounts />}
-      </div>
-    </div>
-  )
-}
-
-/**
- * Visible only while the app runs on demo data. The addresses live in the
- * seed file, and this reads them from there rather than hard-coding a second
- * copy that could drift — and it disappears entirely once USE_MOCK is false.
- */
-function DemoAccounts() {
-  const [staff, setStaff] = useState([])
-
-  useEffect(() => {
-    const unsubscribe = subscribe('staff', setStaff)
-    return unsubscribe // STRICT UNMOUNT
-  }, [])
-
-  if (!staff.length) return null
-
-  return (
-    <div className="mt-7 rounded-card border border-line bg-sunken p-4">
-      <p className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-        {/* "Starting", not "password": anyone who has walked the reset flow
-            has changed theirs, and this list would otherwise be confidently
-            wrong about them until the next reload. */}
-        Demo accounts &middot; starting password{' '}
-        <span className="tabular text-accent">demo1234</span>
-      </p>
-      <ul className="space-y-1.5">
-        {staff
-          .filter((person) => person.active)
-          .map((person) => (
-            <li key={person.id} className="text-[13px]">
-              <span className="text-ink-soft">{person.email}</span>{' '}
-              <span className="text-ink-faint">&mdash; {roleLabel(person.role)}</span>
-            </li>
-          ))}
-      </ul>
-      <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">
-        Demo only. Passwords are checked in the browser here — real sign-in
-        must move server-side before this goes near a till.
-      </p>
-
-      {/* Guests never sign in, so their screens need a way in from somewhere
-          while the design is being reviewed. */}
-      <div className="mt-4 border-t border-line pt-4">
-        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-          Guest screens (no sign-in)
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            to="/customer"
-            className="rounded-pill border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink"
-          >
-            Guest front door
-          </Link>
-          <Link
-            to="/customer/3"
-            className="rounded-pill border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink"
-          >
-            Table 3 — as if scanned
-          </Link>
         </div>
       </div>
     </div>

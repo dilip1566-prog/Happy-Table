@@ -19,10 +19,20 @@ import { AdminContext } from './context'
  */
 const STORAGE_KEY = 'happytable-superadmin-session'
 
+const SUPER_ADMIN_EMAIL = (
+  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'aubangera@gmail.com'
+).toLowerCase().trim()
+
 function readStored() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
-    return raw ? JSON.parse(raw) : null
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (parsed?.email?.toLowerCase().trim() !== SUPER_ADMIN_EMAIL) {
+      sessionStorage.removeItem(STORAGE_KEY)
+      return null
+    }
+    return parsed
   } catch {
     return null
   }

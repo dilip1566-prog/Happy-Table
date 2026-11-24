@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { TenantContext } from './context'
 import { setActiveTenant } from './current'
 import { tenantTarget } from './resolve'
@@ -18,7 +19,11 @@ import { Spinner } from '../components/ui'
  *   ready        -> the restaurant's own app
  */
 export function TenantProvider({ children, onRoot }) {
-  const target = useMemo(() => tenantTarget(), [])
+  const location = useLocation()
+  const target = useMemo(
+    () => tenantTarget(window.location),
+    [location.pathname, location.search]
+  )
   const [state, setState] = useState({ status: 'loading', restaurant: null })
 
   useEffect(() => {
@@ -66,7 +71,7 @@ export function TenantProvider({ children, onRoot }) {
     return () => {
       cancelled = true
     }
-  }, [target])
+  }, [target.kind, target.slug, target.host])
 
   const value = useMemo(
     () => ({

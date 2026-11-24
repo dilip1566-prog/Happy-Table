@@ -1,0 +1,13 @@
+Item Code,Dish Name,Category,Price,Description,Diet
+S01,Paneer Tikka,Starters,6.95,"Cottage cheese marinated in yogurt and spices, grilled with bell peppers",veg
+S02,Vegetable Samosa (2 pcs),Starters,4.5,"Crispy pastry filled with spiced potatoes, green peas, and herbs",vegan
+S03,Chicken Tikka,Starters,7.5,Boneless chicken cubes marinated in tandoori spices and cooked in clay oven,non-veg
+M01,Paneer Butter Masala,Mains,10.95,"Cottage cheese simmered in a rich tomato, butter, and cashew nut gravy",veg
+M02,Dal Makhani,Mains,8.95,"Slow-cooked black lentils with cream, butter, and mild aromatic spices",veg
+M03,Chicken Tikka Masala,Mains,12.95,Grilled chicken breast pieces in a creamy spiced tomato sauce,non-veg
+M04,Lamb Rogan Josh,Mains,14.5,Tender pieces of lamb cooked with Kashmiri red chillies and whole spices,non-veg
+B01,Butter Naan,Breads,3.25,Traditional leavened flatbread baked in tandoor and brushed with melted butter,veg
+B02,Garlic & Coriander Naan,Breads,3.75,Tandoor-baked flatbread infused with fresh minced garlic and coriander,veg
+D01,Gulab Jamun (2 pcs),Desserts,4.5,Warm milk-solid dumplings soaked in rose and cardamom flavoured sugar syrup,veg
+D02,Mango Kulfi,Desserts,4.95,Traditional dense Indian mango ice cream with pistachios and saffron,veg
+K01,Mango Lassi,Drinks,3.95,Sweet creamy yogurt beverage blended with Alfonso mango pulp,veg

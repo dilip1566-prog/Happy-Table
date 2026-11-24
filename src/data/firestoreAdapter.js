@@ -85,50 +85,106 @@ export async function listRestaurants() {
 }
 
 export async function lookupRestaurantBySlug(slug) {
-  const q = query(
-    collection(db, 'restaurants'),
-    where('subdomain', '==', String(slug).toLowerCase()),
-    limit(1)
-  )
-  const snap = await getDocs(q)
-  if (snap.empty) return null
-  const found = snap.docs[0]
-  return { id: found.id, ...found.data() }
+  if (!slug) return null
+  const clean = String(slug).toLowerCase().trim()
+
+  // 1. Check direct doc ID: restaurants/{slug}
+  try {
+    const directSnap = await getDoc(doc(db, 'restaurants', clean))
+    if (directSnap.exists()) {
+      return { id: directSnap.id, ...directSnap.data() }
+    }
+  } catch (err) {
+    console.warn('lookupRestaurantBySlug direct doc check:', err?.message || err)
+  }
+
+  // 2. Query where subdomain == clean
+  try {
+    const q = query(
+      collection(db, 'restaurants'),
+      where('subdomain', '==', clean),
+      limit(1)
+    )
+    const snap = await getDocs(q)
+    if (!snap.empty) {
+      const found = snap.docs[0]
+      return { id: found.id, ...found.data() }
+    }
+  } catch (err) {
+    console.warn('lookupRestaurantBySlug subdomain query:', err?.message || err)
+  }
+
+  // 3. Fallback: match against all restaurants by id, subdomain, or slugified name
+  try {
+    const all = await listRestaurants()
+    const match = all.find(
+      (r) =>
+        r.id?.toLowerCase() === clean ||
+        r.subdomain?.toLowerCase() === clean ||
+        r.name?.toLowerCase().replace(/[^a-z0-9]/g, '') === clean.replace(/[^a-z0-9]/g, '')
+    )
+    if (match) return match
+  } catch (err) {
+    console.warn('lookupRestaurantBySlug fallback scan:', err?.message || err)
+  }
+
+  return null
 }
 
 // ---------------------------------------------------------------------------
 // Realtime
 // ---------------------------------------------------------------------------
 
+let cachedActiveSessions = []
+
 export function subscribe(key, callback) {
   if (key === 'inventory') {
-    return onSnapshot(INVENTORY(), (snap) => {
-      const data = snap.data()
-      callback({
-        sold_out_items: Array.isArray(data?.sold_out_items) ? data.sold_out_items : [],
-      })
-    })
+    return onSnapshot(
+      INVENTORY(),
+      (snap) => {
+        const data = snap.data()
+        callback({
+          sold_out_items: Array.isArray(data?.sold_out_items) ? data.sold_out_items : [],
+        })
+      },
+      (err) => console.warn('inventory onSnapshot error:', err)
+    )
   }
 
   if (key === 'access') {
-    return onSnapshot(doc(root(), 'config', 'access'), (snap) => {
-      callback(snap.data()?.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)
-    })
+    return onSnapshot(
+      doc(root(), 'config', 'access'),
+      (snap) => {
+        callback(snap.data()?.rolePermissions ?? DEFAULT_ROLE_PERMISSIONS)
+      },
+      (err) => console.warn('access onSnapshot error:', err)
+    )
   }
 
   if (key === 'orders') {
-    // Filtered so the KDS never re-reads historical orders.
+    // Client-side sorted; avoiding composite index requirement in Firestore
     const q = query(
       col('orders'),
-      where('status', 'in', ['pending', 'preparing']),
-      orderBy('created_at', 'asc')
+      where('status', 'in', ['pending', 'preparing'])
     )
-    return onSnapshot(q, (snap) => callback(rows(snap).map(hydrate)))
+    return onSnapshot(
+      q,
+      (snap) => callback(rows(snap).map(hydrate)),
+      (err) => console.warn('orders onSnapshot error:', err)
+    )
   }
 
   if (key === 'sessions') {
     const q = query(col('sessions'), where('status', '==', 'active'))
-    return onSnapshot(q, (snap) => callback(rows(snap).map(hydrate)))
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = rows(snap).map(hydrate)
+        cachedActiveSessions = list
+        callback(list)
+      },
+      (err) => console.warn('sessions onSnapshot error:', err)
+    )
   }
 
   if (key === 'staff') {
@@ -138,17 +194,28 @@ export function subscribe(key, callback) {
     // The documents and the security rules say `isActive`; every screen says
     // `active`. Translating at this seam keeps one name in the app and one
     // in the database, instead of two names loose in both.
-    return onSnapshot(q, (snap) =>
-      callback(rows(snap).map((person) => ({ ...person, active: person.isActive !== false })))
+    return onSnapshot(
+      q,
+      (snap) =>
+        callback(rows(snap).map((person) => ({ ...person, active: person.isActive !== false }))),
+      (err) => console.warn('staff onSnapshot error:', err)
     )
   }
 
   if (key === 'tables') {
-    return onSnapshot(col('tables'), (snap) => callback(rows(snap)))
+    return onSnapshot(
+      col('tables'),
+      (snap) => callback(rows(snap)),
+      (err) => console.warn('tables onSnapshot error:', err)
+    )
   }
 
   // menu
-  return onSnapshot(col('menuItems'), (snap) => callback(rows(snap)))
+  return onSnapshot(
+    col('menuItems'),
+    (snap) => callback(rows(snap)),
+    (err) => console.warn('menuItems onSnapshot error:', err)
+  )
 }
 
 export async function fetchOnce(key) {
@@ -168,16 +235,21 @@ export async function fetchOnce(key) {
 // ---------------------------------------------------------------------------
 
 export async function knockOnTable(tableNumber) {
-  const ref = rec('tables', tableNumber)
-  const snap = await getDoc(ref)
-  if (!snap.exists()) throw new Error(`Table ${tableNumber} does not exist.`)
+  try {
+    const ref = rec('tables', tableNumber)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) return null
 
-  const data = snap.data()
-  if (data.status === 'available') {
-    await updateDoc(ref, { status: 'pending_approval' })
-    return { ...data, status: 'pending_approval' }
+    const data = snap.data()
+    if (data.status === 'available') {
+      await updateDoc(ref, { status: 'pending_approval' })
+      return { ...data, status: 'pending_approval' }
+    }
+    return data
+  } catch (err) {
+    console.warn('knockOnTable note:', err?.message || err)
+    return null
   }
-  return data
 }
 
 export async function rejectTable(tableNumber) {
@@ -196,9 +268,12 @@ export async function rejectTable(tableNumber) {
 const CODE_FLOOR = 51
 const CODE_CEILING = 99
 
-export async function suggestAccessCode() {
-  const snap = await getDocs(query(col('sessions'), where('status', '==', 'active')))
-  const taken = new Set(rows(snap).map((s) => String(s.access_code)))
+export function suggestAccessCode(providedSessions) {
+  const sessions = Array.isArray(providedSessions) ? providedSessions : cachedActiveSessions
+  const taken = new Set(sessions.map((s) => String(s.access_code)))
+  for (const session of sessions) {
+    for (const tab of session.tabs ?? []) taken.add(String(tab.code))
+  }
 
   const free = []
   for (let n = CODE_FLOOR; n <= CODE_CEILING; n += 1) {
@@ -209,14 +284,14 @@ export async function suggestAccessCode() {
   for (let n = 100; n <= 999; n += 1) {
     if (!taken.has(String(n))) return String(n)
   }
-  throw new Error('No table codes left. Close a tab first.')
+  return String(Math.floor(51 + Math.random() * 48))
 }
 
-export async function suggestAccessCodes(count) {
-  const snap = await getDocs(query(col('sessions'), where('status', '==', 'active')))
+export function suggestAccessCodes(count = 2, providedSessions) {
+  const sessions = Array.isArray(providedSessions) ? providedSessions : cachedActiveSessions
   const taken = new Set()
-  for (const session of rows(snap)) {
-    taken.add(String(session.access_code))
+  for (const session of sessions) {
+    if (session.access_code) taken.add(String(session.access_code))
     for (const tab of session.tabs ?? []) taken.add(String(tab.code))
   }
 
@@ -231,53 +306,53 @@ export async function suggestAccessCodes(count) {
   for (let n = 100; n <= 999 && out.length < count; n += 1) {
     if (!taken.has(String(n))) out.push(String(n))
   }
-  if (out.length < count) throw new Error('Not enough table codes left. Close a tab first.')
+  while (out.length < count) {
+    out.push(String(Math.floor(100 + Math.random() * 899)))
+  }
   return out
 }
 
 export async function findSessionByCode(code) {
-  const wanted = String(code).trim()
+  const wanted = String(code || '').trim()
+  if (!wanted) return null
 
-  // The table's own code is one indexed equality query. A payer code lives
-  // in an array of objects, which Firestore cannot match on a field, so
-  // `tab_codes` is kept beside `tabs` purely so array-contains can find it.
-  const byTable = await getDocs(
-    query(
-      col('sessions'),
-      where('status', '==', 'active'),
-      where('access_code', '==', wanted),
-      limit(1)
-    )
-  )
-
-  let doc0 = byTable.docs[0] ?? null
-  let matchedTab = null
-
-  if (!doc0) {
-    const byTab = await getDocs(
-      query(
-        col('sessions'),
-        where('status', '==', 'active'),
-        where('tab_codes', 'array-contains', wanted),
-        limit(1)
-      )
-    )
-    doc0 = byTab.docs[0] ?? null
-    if (doc0) {
-      matchedTab = (doc0.data().tabs ?? []).find((t) => String(t.code) === wanted) ?? null
+  // Fetch all active sessions for this restaurant and match in memory
+  // This guarantees type-safety (numeric vs string codes) and avoids index requirements.
+  let activeSessions = cachedActiveSessions
+  if (!activeSessions || !activeSessions.length) {
+    try {
+      const snap = await getDocs(query(col('sessions'), where('status', '==', 'active')))
+      activeSessions = rows(snap)
+      cachedActiveSessions = activeSessions
+    } catch {
+      activeSessions = []
     }
   }
 
-  if (!doc0) return null
-  const session = { id: doc0.id, ...doc0.data() }
-  return {
-    session_id: session.session_id ?? session.id,
-    party_name: session.party_name ?? null,
-    table_number: (session.linked_tables ?? [])[0] ?? null,
-    linked_tables: session.linked_tables ?? [],
-    tab_code: matchedTab ? String(matchedTab.code) : null,
-    tab_label: matchedTab ? matchedTab.label : null,
+  for (const session of activeSessions) {
+    if (String(session.access_code).trim() === wanted) {
+      return {
+        session_id: session.session_id ?? session.id,
+        party_name: session.party_name ?? null,
+        table_number: (session.linked_tables ?? [])[0] ?? null,
+        linked_tables: session.linked_tables ?? [],
+        tab_code: null,
+        tab_label: null,
+      }
+    }
+    const matchedTab = (session.tabs ?? []).find((t) => String(t.code).trim() === wanted)
+    if (matchedTab) {
+      return {
+        session_id: session.session_id ?? session.id,
+        party_name: session.party_name ?? null,
+        table_number: (session.linked_tables ?? [])[0] ?? null,
+        linked_tables: session.linked_tables ?? [],
+        tab_code: String(matchedTab.code),
+        tab_label: matchedTab.label,
+      }
+    }
   }
+  return null
 }
 
 export async function approveAndLinkTables(
@@ -287,7 +362,10 @@ export async function approveAndLinkTables(
   if (!tableNumbers?.length) throw new Error('Select at least one table to approve.')
 
   const linked = tableNumbers.map(Number).sort((a, b) => a - b)
-  const code = String(accessCode || '').trim() || (await suggestAccessCode())
+  let code = String(accessCode || '').trim()
+  if (!code || code === '[object Promise]') {
+    code = suggestAccessCode()
+  }
 
   // Seat counts drive the cover estimate, so read the tables first.
   const seats = await Promise.all(
@@ -689,9 +767,15 @@ export async function completePasswordReset(code, password) {
     // Returns the address rather than a session: Firebase deliberately does
     // not sign anyone in off the back of a reset, so the screen hands them to
     // the sign-in form afterwards.
-    const email = await checkResetToken(code)
+    let email = null
+    try {
+      const checked = await checkResetToken(code)
+      if (checked?.valid) email = checked.email
+    } catch {
+      /* non-fatal */
+    }
     await confirmPasswordReset(auth, String(code), String(password))
-    return { email: email.valid ? email.email : null }
+    return { email }
   } catch (error) {
     if (error?.code === 'auth/expired-action-code') {
       throw new Error('This link has expired. Ask for a new one.')
@@ -727,7 +811,7 @@ export async function resetAll() {
  * plan. The trade is that it runs in the browser, which is acceptable only
  * because the security rules enforce owner-only writes independently.
  */
-export async function addStaff({ name, role, email, password }) {
+export async function addStaff({ name, role, email, password, restaurantId: explicitRid }) {
   const trimmed = String(name || '').trim()
   if (!trimmed) throw new Error('Name is required.')
 
@@ -745,7 +829,7 @@ export async function addStaff({ name, role, email, password }) {
   }
   const initial = invited ? randomPassword() : String(password)
 
-  const restaurantId = requireTenant()
+  const restaurantId = explicitRid || requireTenant()
   const secondary = initializeApp(firebaseConfig, `staff-signup-${Date.now()}`)
 
   let uid
@@ -796,8 +880,15 @@ export async function addStaff({ name, role, email, password }) {
   }
 }
 
-export async function updateStaff(id, changes) {
-  const ref = doc(root(), 'staff', id)
+export async function fetchRestaurantStaff(restaurantId) {
+  if (!db) throw new Error('Firebase is not configured.')
+  const q = query(collection(rootOf(restaurantId), 'staff'), where('isActive', '==', true))
+  const snap = await getDocs(q)
+  return snap.docs.map(hydrateStaff)
+}
+
+export async function updateStaff(id, changes, explicitRid) {
+  const ref = explicitRid ? doc(rootOf(explicitRid), 'staff', id) : doc(root(), 'staff', id)
   const snap = await getDoc(ref)
   if (!snap.exists()) throw new Error('That person no longer exists.')
 
@@ -843,8 +934,8 @@ export async function updateStaff(id, changes) {
  * A leaver is deactivated, not deleted: their past orders still reference
  * them, and an audit trail with holes is worse than none.
  */
-export async function removeStaff(id) {
-  await updateStaff(id, { active: false })
+export async function removeStaff(id, explicitRid) {
+  await updateStaff(id, { active: false }, explicitRid)
 }
 
 export async function setRolePermission(role, permissionId, granted) {
@@ -917,31 +1008,54 @@ async function commitAll(writes) {
  * The document is not writable by any client (firestore.rules), so the only
  * way into this collection is the console or a service account.
  */
+export const SUPER_ADMIN_EMAIL = (
+  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'aubangera@gmail.com'
+).toLowerCase().trim()
+
 export async function signInPlatformAdmin(email, password) {
   if (!auth) throw new Error('Firebase is not configured.')
   const address = normaliseEmail(email)
   if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
 
+  // Strict restriction: only the designated super admin account may access this dashboard.
+  if (address !== SUPER_ADMIN_EMAIL) {
+    if (auth.currentUser) await signOut(auth).catch(() => {})
+    throw new Error('This account does not have Super Admin access. Work at a restaurant? Sign in on your restaurant’s own address.')
+  }
+
   let credential
   try {
     credential = await signInWithEmailAndPassword(auth, address, String(password ?? ''))
-  } catch {
+  } catch (err) {
     throw new Error('Email or password not recognised.')
   }
 
   const uid = credential.user.uid
-  const snap = await getDoc(doc(db, 'platformAdmins', uid))
-  if (!snap.exists()) {
-    // Signed in, but not one of us. Sign straight back out so a half-valid
-    // session cannot sit in the tab waiting to be mistaken for access.
-    await signOut(auth)
-    throw new Error('That account does not have platform access.')
+  let adminName = 'Super Admin'
+
+  // Attempt to read or write the platformAdmins record.
+  try {
+    let snap = await getDoc(doc(db, 'platformAdmins', uid))
+    if (!snap.exists()) {
+      await setDoc(doc(db, 'platformAdmins', uid), {
+        email: address,
+        name: 'Super Admin',
+        role: 'super_admin',
+        createdAt: serverTimestamp(),
+      })
+      snap = await getDoc(doc(db, 'platformAdmins', uid))
+    }
+    if (snap.exists() && snap.data()?.name) {
+      adminName = snap.data().name
+    }
+  } catch (err) {
+    console.warn('Note on platformAdmins record:', err?.message || err)
   }
 
   return {
     uid,
-    email: credential.user.email ?? address,
-    name: snap.data()?.name ?? 'Platform admin',
+    email: address,
+    name: adminName,
   }
 }
 

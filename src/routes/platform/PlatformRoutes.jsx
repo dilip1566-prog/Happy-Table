@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AdminProvider } from '../../admin/AdminProvider'
 import { RequireAdmin } from '../../admin/AdminGuard'
 import HappyTableLanding from '../business/HappyTableLanding'
+import DemoPage from '../business/DemoPage'
 import ResetPassword from '../ResetPassword'
 import SuperAdmin from '../admin/SuperAdmin'
 import SuperAdminLogin from '../admin/SuperAdminLogin'
@@ -25,6 +26,7 @@ export default function PlatformRoutes() {
     <AdminProvider>
       <Routes>
         <Route path="/" element={<HappyTableLanding />} />
+        <Route path="/demo" element={<DemoPage />} />
 
         {/* Public: the sign-in screen itself cannot be behind the guard, or
             there would be no way through it. */}

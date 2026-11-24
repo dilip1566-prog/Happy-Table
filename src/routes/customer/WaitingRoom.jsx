@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useRestaurant } from '../../tenant/context'
 import { USE_MOCK, approveAndLinkTables } from '../../data'
 
@@ -55,6 +56,15 @@ export default function WaitingRoom({ tableId, status, wasSeated }) {
             style={{ animationDelay: `${index * 0.22}s`, animationDuration: '1.4s' }}
           />
         ))}
+      </div>
+
+      <div className="mt-8">
+        <Link
+          to="/customer"
+          className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface px-4 py-2 text-[13px] font-semibold text-ink shadow-xs transition-colors hover:bg-sunken"
+        >
+          Browse menu while waiting &rarr;
+        </Link>
       </div>
 
       {knocking && <SeatMeShortcut tableId={tableId} />}

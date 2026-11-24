@@ -117,14 +117,20 @@ export default function CustomerView() {
   }, [menu, query, searching])
 
   const grouped = useMemo(() => {
-    const map = new Map(categories.map((c) => [c.id, []]))
-    for (const item of menu) {
-      if (!map.has(item.category)) map.set(item.category, [])
-      map.get(item.category).push(item)
+    const map = new Map()
+    for (const c of categories) {
+      map.set(c.id, { label: c.label || c.id, items: [] })
     }
-    return categories.map((c) => ({ ...c, items: map.get(c.id) ?? [] })).filter(
-      (c) => c.items.length
-    )
+    for (const item of menu) {
+      const catId = item.category || 'mains'
+      if (!map.has(catId)) {
+        map.set(catId, { label: item.categoryLabel || catId, items: [] })
+      }
+      map.get(catId).items.push(item)
+    }
+    return Array.from(map.entries())
+      .map(([id, data]) => ({ id, label: data.label, items: data.items }))
+      .filter((c) => c.items.length > 0)
   }, [menu, categories])
 
   const lines = useMemo(

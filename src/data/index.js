@@ -16,7 +16,7 @@
  * original schema lacked — category, description, diet, spice — so the menu
  * documents need those, and ManagerMenu now writes them.
  */
-export const USE_MOCK = true
+export const USE_MOCK = false
 
 import * as mock from '../mock/store'
 import * as firestore from './firestoreAdapter'
@@ -43,9 +43,10 @@ export const fetchRestaurantMenu = backend.fetchRestaurantMenu
 export const addMenuItemToRestaurant = backend.addMenuItemToRestaurant
 export const bulkAddMenuItems = backend.bulkAddMenuItems
 export const deleteMenuItemFromRestaurant = backend.deleteMenuItemFromRestaurant
+export const fetchRestaurantStaff = backend.fetchRestaurantStaff ?? (async () => [])
 
 /** Shown on the admin sign-in screen while the app runs on demo data. */
-export const DEMO_ADMIN_HINT = backend.DEMO_ADMIN_HINT ?? null
+export const DEMO_ADMIN_HINT = null
 
 // --- realtime (each returns an unsubscribe function) ------------------------
 export const subscribe = backend.subscribe

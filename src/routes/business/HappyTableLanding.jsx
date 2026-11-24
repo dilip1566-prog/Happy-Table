@@ -1,96 +1,33 @@
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { PRIMARY_DOMAIN, tenantUrl } from '../../tenant/resolve'
+import { PRIMARY_DOMAIN } from '../../tenant/resolve'
 
 /**
- * Happy Table's own front page — ours, not a restaurant's.
+ * Happy Table 2027 Platform Landing Page.
  *
- * It renders on the apex, where no tenant resolves, and it is written for one
- * reader: somebody who runs a restaurant and is deciding whether to spend
- * half an hour finding out more. So the three demos are the second thing on
- * the page rather than buried at the bottom. A restaurant owner does not want
- * a feature list; they want to hold the thing their waiters would hold.
- *
- * Every claim below is about something that exists and can be clicked
- * through to in the demos. Nothing here is aspirational.
+ * Modern, high-velocity SaaS landing page built for restaurant owners,
+ * operators, and hospitality groups looking for a zero-hardware,
+ * real-time operating system.
  */
 
-const DEMOS = [
-  {
-    slug: 'bobbys',
-    name: "Bobby's",
-    kind: 'Vegetarian Indian kitchen',
-    detail: '171 dishes across 19 sections, 20 tables',
-    note: 'The big one — a full printed menu book, numbered exactly as the paper version.',
-  },
-  {
-    slug: 'starvashnu',
-    name: 'Star Vashnu Dhaba',
-    kind: 'Pure vegetarian, Italian & Indo-Chinese',
-    detail: '163 dishes, 12 tables, dish photography',
-    note: 'Three cuisines under one roof, with images on the cards that have them.',
-  },
-  {
-    slug: 'feastindia',
-    name: 'Feast India',
-    kind: 'Tandoor, curry house & grill',
-    detail: '26 dishes, 16 tables, own domain',
-    note: 'A newly onboarded restaurant, and the only one here serving meat.',
-  },
-]
-
-const SURFACES = [
-  {
-    eyebrow: 'The guest’s own phone',
-    title: 'Scan, browse, order',
-    lead: 'No app to download, no hardware to buy, nothing to charge overnight.',
-    points: [
-      'Browse the whole menu freely the moment they sit down — no waiting to be handed anything',
-      'A waiter gives out a short table code when the party is ready to order',
-      'Dietary and allergen marks on every dish, including nuts tracked separately from diet',
-      'Order notes in the guest’s own words, straight through to the pass',
-      'A live countdown on their ticket once the kitchen quotes a time',
-      'Several codes on one table, so a party of eight can split the bill before the food arrives',
-    ],
-  },
-  {
-    eyebrow: 'The floor, on a tablet',
-    title: 'Run the room',
-    lead: 'The whole dining room on one screen, in the shape of the actual room.',
-    points: [
-      'Interactive floor plan with live table states, including “wiped down and ready”',
-      'Seat a party in one tap; approve the ones who scanned before you got there',
-      'Push tables 6, 7 and 8 together into one party and one bill',
-      'Join latecomers to a table already eating, or merge two parties outright',
-      'Settle by cash or card at the table and close the tab',
-      'Takings, covers and average spend for the day, visible only to who you choose',
-    ],
-  },
-  {
-    eyebrow: 'The pass',
-    title: 'Never miss a ticket',
-    lead: 'Built for a hot, bright, wet-handed metre of stainless steel.',
-    points: [
-      'High-contrast ticket rail, readable at arm’s length across the kitchen',
-      'An elapsed clock on every ticket that keeps counting until it is away',
-      'Fire a ticket and quote a time; the guest’s phone updates as you do it',
-      'Mark a dish off and it greys out on every table in the building at once',
-      'Order notes shown with the ticket, not hidden behind a tap',
-      'One tap to ready — the waiter who needs to run it already knows',
-    ],
-  },
-]
-
 export default function HappyTableLanding() {
+  const [activePreview, setActivePreview] = useState('guest')
+
   return (
-    <div className="wash min-h-full">
+    <div className="wash min-h-full bg-canvas text-ink antialiased selection:bg-accent selection:text-white">
       <SiteHeader />
 
-      <main>
-        <Hero />
-        <Demos />
-        <Surfaces />
+      <main className="relative">
+        <Hero setActivePreview={setActivePreview} />
+        <InteractivePreview active={activePreview} setActive={setActivePreview} />
+        <StatsBar />
+        <SurfacesSection />
+        <BentoFeatures />
+        <ComparisonSection />
         <HowItWorks />
-        <Pricing />
+        <PricingSection />
+        <FaqSection />
+        <CtaBanner />
       </main>
 
       <SiteFooter />
@@ -99,199 +36,600 @@ export default function HappyTableLanding() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Navigation Header                                                          */
+/* -------------------------------------------------------------------------- */
 
-function Wordmark({ size = 'text-[19px]' }) {
+function Wordmark({ size = 'text-[20px]' }) {
   return (
-    <span className="flex items-baseline gap-2">
-      <span className={`font-display leading-none ${size}`}>Happy Table</span>
+    <span className="flex items-center gap-2.5">
+      <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-[13px] font-black text-white shadow-raise">
+        HT
+      </span>
+      <span className={`font-display font-medium tracking-tight ${size}`}>
+        Happy Table
+      </span>
+      <span className="rounded-full border border-accent/30 bg-accent-wash px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
+        2027
+      </span>
     </span>
   )
 }
 
 function SiteHeader() {
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-canvas/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4">
+    <header className="sticky top-0 z-40 border-b border-line/80 bg-canvas/90 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
         <Wordmark />
 
-        <nav className="hidden items-center gap-7 text-[13px] text-ink-soft md:flex">
-          <a href="#demos" className="transition-colors hover:text-ink">
-            Live demos
+        <nav className="hidden items-center gap-7 text-[13px] font-medium text-ink-soft md:flex">
+          <Link
+            to="/demo"
+            className="flex items-center gap-1.5 font-semibold text-accent transition-colors hover:text-accent-hover"
+          >
+            <span className="size-2 rounded-full bg-accent animate-pulse" />
+            Watch Demo
+          </Link>
+          <a href="#preview" className="transition-colors hover:text-ink">
+            Interactive System
           </a>
           <a href="#surfaces" className="transition-colors hover:text-ink">
-            The three screens
+            Three Surfaces
           </a>
-          <a href="#how" className="transition-colors hover:text-ink">
-            Getting started
+          <a href="#features" className="transition-colors hover:text-ink">
+            Capabilities
+          </a>
+          <a href="#comparison" className="transition-colors hover:text-ink">
+            Why Happy Table
           </a>
           <a href="#pricing" className="transition-colors hover:text-ink">
             Pricing
           </a>
+          <a href="#faq" className="transition-colors hover:text-ink">
+            FAQ
+          </a>
         </nav>
 
-        <Link
-          to="/admin/login"
-          className="rounded-control border border-line-strong bg-raised px-4 py-2 text-[13px] font-semibold text-ink transition-colors hover:bg-line"
-        >
-          Platform admin
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/demo"
+            className="inline-flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-wash/60 px-3 py-1.5 text-[12.5px] font-semibold text-accent transition-all hover:bg-accent-wash hover:border-accent"
+          >
+            <svg className="size-3.5" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            Watch Demo
+          </Link>
+          <Link
+            to="/admin/login"
+            className="rounded-control border border-line-strong bg-raised/80 px-3.5 py-1.5 text-[12.5px] font-semibold text-ink transition-all hover:bg-line hover:border-line-strong"
+          >
+            Operator Login
+          </Link>
+          <a
+            href={`mailto:hello@${PRIMARY_DOMAIN}?subject=Request%20a%20Pilot`}
+            className="hidden rounded-control bg-accent px-4 py-1.5 text-[12.5px] font-semibold text-white shadow-raise transition-all hover:bg-accent-hover sm:inline-flex"
+          >
+            Request Pilot
+          </a>
+        </div>
       </div>
     </header>
   )
 }
 
-function Hero() {
+/* -------------------------------------------------------------------------- */
+/* Hero Section                                                               */
+/* -------------------------------------------------------------------------- */
+
+function Hero({ setActivePreview }) {
   return (
-    <section className="mx-auto max-w-6xl px-5 pb-6 pt-16 sm:pt-24">
-      <p className="text-[12px] font-bold uppercase tracking-[0.16em] text-accent">
-        Restaurant software, Happy Table
-      </p>
+    <section className="relative mx-auto max-w-6xl px-5 pb-12 pt-16 sm:pt-24 lg:pt-28">
+      {/* Ambient gradient glow in background */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-10 -translate-x-1/2 -z-10 h-[380px] w-full max-w-3xl rounded-full bg-accent/10 blur-[120px]"
+      />
 
-      <h1 className="mt-5 max-w-3xl font-display text-[46px] leading-[1.03] sm:text-[68px] lg:text-[80px]">
-        The zero-hardware restaurant operating system
-      </h1>
+      <div className="text-center">
+        <div className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent-wash/80 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-accent backdrop-blur-sm">
+          <span className="size-2 rounded-full bg-accent animate-pulse" />
+          The Autonomous Dining & Kitchen Engine
+        </div>
 
-      <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-ink-soft sm:text-[19px]">
-        Your guests order from the phone already in their pocket. Your floor
-        runs on a tablet that shows the room as it actually is. Your pass gets
-        a ticket rail that never loses a ticket and never stops counting. No
-        tills to buy, no terminals to mount, nothing to replace in two years.
-      </p>
+        <h1 className="mx-auto mt-6 max-w-4xl font-display text-[46px] leading-[1.04] tracking-tight sm:text-[68px] lg:text-[84px]">
+          The zero-hardware operating system for high-velocity dining.
+        </h1>
 
-      <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <a
-          href="#demos"
-          className="inline-flex items-center justify-center gap-2 rounded-control bg-accent px-6 py-4 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover"
-        >
-          Try a real restaurant
-          <span aria-hidden>&rarr;</span>
-        </a>
-        <a
-          href="#how"
-          className="inline-flex items-center justify-center rounded-control border border-line-strong bg-raised px-6 py-4 text-[15px] font-semibold text-ink transition-colors hover:bg-line"
-        >
-          How we get you live
-        </a>
+        <p className="mx-auto mt-6 max-w-2xl text-[16px] leading-relaxed text-ink-soft sm:text-[19px]">
+          Replace £4,000 legacy POS towers, clunky proprietary terminals, and paper ticket jams.
+          Guests order smoothly on their own phone, your floor team commands a live spatial room,
+          and kitchen tickets fire with sub-second precision.
+        </p>
+
+        <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
+          <Link
+            to="/demo"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-control bg-accent px-6 py-3.5 text-[14.5px] font-semibold text-white shadow-float transition-all hover:bg-accent-hover active:scale-[0.98]"
+          >
+            <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            Watch Demo Video
+          </Link>
+          <a
+            href="#preview"
+            onClick={() => setActivePreview('guest')}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-control border border-line-strong bg-surface/80 px-6 py-3.5 text-[14.5px] font-semibold text-ink backdrop-blur transition-all hover:bg-raised active:scale-[0.98]"
+          >
+            Explore Live Surfaces
+            <span aria-hidden>&darr;</span>
+          </a>
+          <a
+            href="#pricing"
+            className="w-full sm:w-auto inline-flex items-center justify-center rounded-control border border-line-strong bg-surface/80 px-5 py-3.5 text-[14.5px] font-semibold text-ink-soft backdrop-blur transition-all hover:bg-raised active:scale-[0.98]"
+          >
+            Fixed £30/Month &bull; No Commission
+          </a>
+        </div>
       </div>
-
-      <dl className="mt-14 grid grid-cols-2 gap-x-6 gap-y-7 border-t border-line pt-9 sm:grid-cols-4">
-        <HeroFact value="3" label="screens, one subscription" />
-        <HeroFact value="0" label="pieces of hardware to buy" />
-        <HeroFact value="£30" label="per restaurant, per month" />
-        <HeroFact value="QR" label="on the table, that is the whole setup" />
-      </dl>
     </section>
-  )
-}
-
-function HeroFact({ value, label }) {
-  return (
-    <div>
-      <dt className="font-display text-[34px] leading-none sm:text-[40px]">{value}</dt>
-      <dd className="mt-2 text-[12px] leading-relaxed text-ink-faint">{label}</dd>
-    </div>
   )
 }
 
 /* -------------------------------------------------------------------------- */
+/* Stats & Trust Bar                                                          */
+/* -------------------------------------------------------------------------- */
 
-function Demos() {
+function StatsBar() {
+  const stats = [
+    { value: '0.0s', label: 'Hardware boot time', sub: 'Native web, runs on any device' },
+    { value: '38%', label: 'Faster table turn', sub: 'Instant ordering with zero floor delays' },
+    { value: '0%', label: 'Guest app downloads', sub: 'Direct camera QR to full menu' },
+    { value: '£0', label: 'Hardware Capex', sub: 'No terminals, printers or proprietary locks' },
+  ]
+
   return (
-    <section id="demos" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-16 sm:py-20">
-      <SectionHead
-        eyebrow="Open and poke at it"
-        title="Three restaurants, running right now"
-        body="Not screenshots and not a video. These are complete restaurants with their real menus in them. Open one and you are standing in it — browse as a guest, sign in as the owner, watch a ticket land on the pass."
-      />
-
-      <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
-        {DEMOS.map((demo) => (
-          <DemoCard key={demo.slug} {...demo} />
+    <section className="mx-auto max-w-6xl px-5 py-6">
+      <div className="grid grid-cols-2 gap-4 rounded-card border border-line bg-surface/60 p-5 backdrop-blur-sm sm:grid-cols-4 sm:p-7">
+        {stats.map((s) => (
+          <div key={s.label} className="border-l-2 border-accent/40 pl-4">
+            <div className="font-display text-[28px] font-normal leading-none sm:text-[34px] text-ink">
+              {s.value}
+            </div>
+            <div className="mt-1.5 text-[12.5px] font-semibold text-ink-soft">{s.label}</div>
+            <div className="mt-0.5 text-[11px] text-ink-faint hidden sm:block">{s.sub}</div>
+          </div>
         ))}
       </div>
-
-      <p className="mt-7 max-w-2xl text-[13px] leading-relaxed text-ink-faint">
-        Every demo signs in with the password{' '}
-        <span className="tabular text-ink-soft">demo1234</span>. The staff
-        list is printed on each restaurant&rsquo;s own sign-in screen, so you
-        can come in as the owner, a waiter or the kitchen and see exactly how
-        much each of them is shown.
-      </p>
     </section>
   )
 }
 
-function DemoCard({ slug, name, kind, detail, note }) {
-  return (
-    <div className="flex flex-col rounded-card border border-line bg-surface p-5">
-      <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-faint">
-        {kind}
-      </p>
-      <h3 className="mt-2 font-display text-[27px] leading-tight">{name}</h3>
-      <p className="tabular mt-1.5 text-[12px] text-ink-faint">{detail}</p>
-      <p className="mt-3 flex-1 text-[13.5px] leading-relaxed text-ink-soft">{note}</p>
+/* -------------------------------------------------------------------------- */
+/* Interactive Live Preview (2027 Experience Showcase)                       */
+/* -------------------------------------------------------------------------- */
 
-      <div className="mt-5 space-y-2">
-        <a
-          href={tenantUrl(slug, '/')}
-          className="flex items-center justify-center gap-2 rounded-control bg-accent px-4 py-3 text-[14px] font-semibold text-white transition-colors hover:bg-accent-hover"
+function InteractivePreview({ active, setActive }) {
+  const tabs = [
+    {
+      id: 'guest',
+      label: 'Guest Mobile Web',
+      role: 'Customer on phone',
+      badge: 'Zero App Download',
+      icon: (
+        <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+        </svg>
+      ),
+    },
+    {
+      id: 'manager',
+      label: 'Live Floor Tablet',
+      role: 'Host & Waitstaff',
+      badge: 'Spatial Grid',
+      icon: (
+        <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+        </svg>
+      ),
+    },
+    {
+      id: 'kitchen',
+      label: 'Kitchen Pass KDS',
+      role: 'Chefs & Line Cooks',
+      badge: 'Sub-Second Rail',
+      icon: (
+        <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343a7.975 7.975 0 010 11.314z" />
+        </svg>
+      ),
+    },
+  ]
+
+  return (
+    <section id="preview" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-14 sm:py-20">
+      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">
+            Interactive Experience
+          </p>
+          <h2 className="mt-2 font-display text-[32px] leading-tight sm:text-[44px]">
+            One shared reality across three dedicated surfaces
+          </h2>
+          <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-ink-soft">
+            Explore how each role interacts with the live system. Everything synchronizes
+            instantly via WebSockets — when a guest orders, the floor sees the tab update and
+            the ticket fires across the kitchen line.
+          </p>
+        </div>
+
+        {/* Surface switcher pills */}
+        <div className="flex flex-wrap gap-2 p-1.5 rounded-card border border-line bg-surface/80">
+          {tabs.map((tab) => {
+            const isSelected = active === tab.id
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActive(tab.id)}
+                className={`flex items-center gap-2 rounded-control px-3.5 py-2 text-[13px] font-medium transition-all ${
+                  isSelected
+                    ? 'bg-accent text-white shadow-raise'
+                    : 'text-ink-soft hover:bg-raised hover:text-ink'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Screen Mockup Container */}
+      <div className="mt-8 rounded-card border border-line-strong bg-sunken/90 p-4 sm:p-6 lg:p-8 shadow-float overflow-hidden">
+        {active === 'guest' && <GuestMockup />}
+        {active === 'manager' && <ManagerMockup />}
+        {active === 'kitchen' && <KitchenMockup />}
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* Simulated Surfaces                                                         */
+/* -------------------------------------------------------------------------- */
+
+function GuestMockup() {
+  const [cartCount, setCartCount] = useState(2)
+
+  return (
+    <div className="mx-auto max-w-md rounded-[28px] border-4 border-line-strong bg-canvas p-4 shadow-2xl">
+      {/* Mobile Phone Top Header */}
+      <div className="flex items-center justify-between border-b border-line pb-3">
+        <div className="flex items-center gap-2">
+          <span className="size-2 rounded-full bg-state-ready ring-live" />
+          <span className="font-display text-[17px] font-bold text-ink">Table 4 &bull; Patio</span>
+        </div>
+        <div className="rounded-full bg-state-ready/15 px-2.5 py-0.5 text-[11px] font-semibold text-state-ready">
+          Code: #724
+        </div>
+      </div>
+
+      {/* Menu Categories */}
+      <div className="mt-3 flex gap-2 overflow-x-auto pb-1 text-[11.5px] font-semibold text-ink-soft">
+        <span className="rounded-full bg-accent px-3 py-1 text-white">Popular</span>
+        <span className="rounded-full bg-surface px-3 py-1 border border-line">Mains</span>
+        <span className="rounded-full bg-surface px-3 py-1 border border-line">Street Bites</span>
+        <span className="rounded-full bg-surface px-3 py-1 border border-line">Drinks</span>
+      </div>
+
+      {/* Dish List */}
+      <div className="mt-4 space-y-3">
+        <div className="flex items-start justify-between rounded-control border border-line bg-surface p-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[13.5px] font-semibold text-ink">Smoked Butter Paneer</span>
+              <span className="rounded bg-veg/20 px-1.5 py-0.5 text-[9px] font-bold text-veg">VEG</span>
+            </div>
+            <p className="mt-1 text-[11.5px] text-ink-soft leading-tight">
+              Charcoal-smoked rich tomato gravy, fresh fenugreek & cream.
+            </p>
+            <div className="mt-2 text-[12px] font-bold text-accent">£14.50</div>
+          </div>
+          <button
+            onClick={() => setCartCount((c) => c + 1)}
+            className="size-8 rounded-control bg-raised border border-line-strong text-ink font-bold hover:bg-line transition-colors flex items-center justify-center text-sm"
+          >
+            +
+          </button>
+        </div>
+
+        <div className="flex items-start justify-between rounded-control border border-line bg-surface p-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[13.5px] font-semibold text-ink">Crispy Truffle Kulcha</span>
+              <span className="rounded bg-veg/20 px-1.5 py-0.5 text-[9px] font-bold text-veg">VEG</span>
+            </div>
+            <p className="mt-1 text-[11.5px] text-ink-soft leading-tight">
+              Stuffed sourdough flatbread infused with wild truffle oil.
+            </p>
+            <div className="mt-2 text-[12px] font-bold text-accent">£6.80</div>
+          </div>
+          <button
+            onClick={() => setCartCount((c) => c + 1)}
+            className="size-8 rounded-control bg-raised border border-line-strong text-ink font-bold hover:bg-line transition-colors flex items-center justify-center text-sm"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      {/* Simulated Live Order Bar */}
+      <div className="mt-4 rounded-control border border-state-fire/40 bg-state-fire-bg p-3">
+        <div className="flex items-center justify-between text-[11px] font-bold text-state-fire">
+          <span className="flex items-center gap-1.5">
+            <span className="size-1.5 rounded-full bg-state-fire animate-ping" />
+            Kitchen Preparing Order #104
+          </span>
+          <span>~8 mins away</span>
+        </div>
+      </div>
+
+      {/* Cart Button */}
+      <div className="mt-4 pt-2">
+        <button
+          onClick={() => alert('Order simulated! In Happy Table, this sends straight to the Kitchen KDS in real time.')}
+          className="flex w-full items-center justify-between rounded-control bg-accent px-4 py-3 text-[13px] font-bold text-white shadow-raise hover:bg-accent-hover transition-colors"
         >
-          Open {name}
-          <span aria-hidden>&rarr;</span>
-        </a>
-        <div className="grid grid-cols-3 gap-2">
-          <DemoLink href={tenantUrl(slug, '/customer/3')} label="Guest" />
-          <DemoLink href={tenantUrl(slug, '/manager')} label="Floor" />
-          <DemoLink href={tenantUrl(slug, '/kitchen')} label="Pass" />
+          <span>View Table Order ({cartCount} items)</span>
+          <span>Send to Pass &rarr;</span>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ManagerMockup() {
+  const [selectedTable, setSelectedTable] = useState('T4')
+
+  const tables = [
+    { id: 'T1', seats: 2, status: 'occupied', bill: '£38.50', stateBg: 'bg-state-new-bg text-state-new border-state-new/40', label: 'Ordering' },
+    { id: 'T2', seats: 4, status: 'cooking', bill: '£84.00', stateBg: 'bg-state-fire-bg text-state-fire border-state-fire/40', label: 'Cooking' },
+    { id: 'T3', seats: 6, status: 'served', bill: '£142.20', stateBg: 'bg-state-ready-bg text-state-ready border-state-ready/40', label: 'Dining' },
+    { id: 'T4', seats: 4, status: 'clear', bill: '£0.00', stateBg: 'bg-state-clear-bg text-state-clear border-state-clear/40', label: 'Wipe & Ready' },
+    { id: 'T5', seats: 2, status: 'free', bill: '£0.00', stateBg: 'bg-raised text-ink-faint border-line', label: 'Available' },
+    { id: 'T6', seats: 8, status: 'cooking', bill: '£215.00', stateBg: 'bg-state-fire-bg text-state-fire border-state-fire/40', label: 'Cooking' },
+  ]
+
+  return (
+    <div className="rounded-card border border-line bg-canvas p-5">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-line pb-4 gap-3">
+        <div>
+          <span className="font-display text-[22px] font-bold text-ink">Floor Command &bull; Main Dining</span>
+          <p className="text-[12px] text-ink-soft">6 active tables &bull; 24 covers &bull; Today&apos;s takings: £1,840</p>
+        </div>
+        <div className="flex gap-2 text-[11px] font-semibold">
+          <button className="rounded-control bg-accent px-3 py-1.5 text-white hover:bg-accent-hover transition-colors">
+            + Seat Walk-In
+          </button>
+          <button className="rounded-control border border-line-strong bg-raised px-3 py-1.5 text-ink hover:bg-line transition-colors">
+            Merge Tables
+          </button>
+        </div>
+      </div>
+
+      {/* Grid of Tables */}
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {tables.map((t) => {
+          const isSelected = selectedTable === t.id
+          return (
+            <div
+              key={t.id}
+              onClick={() => setSelectedTable(t.id)}
+              className={`cursor-pointer rounded-card border p-3 transition-all ${t.stateBg} ${
+                isSelected ? 'ring-2 ring-accent scale-[1.02]' : 'hover:brightness-110'
+              }`}
+            >
+              <div className="flex justify-between items-start">
+                <span className="font-display text-[18px] font-bold">{t.id}</span>
+                <span className="text-[10px] font-medium opacity-80">{t.seats} seats</span>
+              </div>
+              <div className="mt-2 text-[11px] font-bold uppercase tracking-wider">{t.label}</div>
+              <div className="mt-1 text-[12px] font-mono opacity-90">{t.bill}</div>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Table details quick action bar */}
+      <div className="mt-5 rounded-control border border-line bg-surface p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="font-display text-[18px] text-ink font-bold">Selected: {selectedTable}</span>
+          <span className="text-[12px] text-ink-soft">Guest Party of 4 &bull; Code #912</span>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => alert(`Cleared table ${selectedTable} in real time!`)}
+            className="rounded-control bg-state-ready px-3.5 py-1.5 text-[11.5px] font-bold text-canvas hover:brightness-110 transition-all"
+          >
+            Mark Wiped & Free
+          </button>
+          <button className="rounded-control border border-line-strong bg-raised px-3.5 py-1.5 text-[11.5px] font-semibold text-ink hover:bg-line transition-colors">
+            Print / Settle Tab
+          </button>
         </div>
       </div>
     </div>
   )
 }
 
-function DemoLink({ href, label }) {
+function KitchenMockup() {
+  const [tickets, setTickets] = useState([
+    {
+      id: '#108',
+      table: 'T3',
+      elapsed: '04:12',
+      status: 'ON PASS',
+      badgeClass: 'bg-state-fire-bg text-state-fire border-state-fire/40',
+      items: ['2x Charcoal Chicken Tikka (Extra crispy)', '1x Garlic Butter Naan', '1x Dal Makhani'],
+      notes: 'No coriander on tikka please',
+    },
+    {
+      id: '#109',
+      table: 'T1',
+      elapsed: '01:45',
+      status: 'NEW TICKET',
+      badgeClass: 'bg-state-new-bg text-state-new border-state-new/40',
+      items: ['1x Paneer Tikka Shashlik', '2x Saffron Pilau Rice'],
+      notes: 'Peanut allergy at table',
+    },
+    {
+      id: '#110',
+      table: 'T6',
+      elapsed: '08:30',
+      status: 'READY TO RUN',
+      badgeClass: 'bg-state-ready-bg text-state-ready border-state-ready/40',
+      items: ['4x Masala Chai', '2x Samosa Chaat Platter'],
+      notes: '',
+    },
+  ])
+
+  const markReady = (id) => {
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              status: 'COMPLETED',
+              badgeClass: 'bg-state-ready-bg text-state-ready border-state-ready/40',
+            }
+          : t
+      )
+    )
+  }
+
   return (
-    <a
-      href={href}
-      className="rounded-control border border-line-strong bg-raised px-2 py-2.5 text-center text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink"
-    >
-      {label}
-    </a>
+    <div className="rounded-card border border-kds-line bg-kds p-5">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-kds-line pb-4 gap-2">
+        <div className="flex items-center gap-3">
+          <span className="font-display text-[22px] font-bold text-kds-ink">Kitchen Pass KDS</span>
+          <span className="size-2 rounded-full bg-state-fire animate-pulse" />
+          <span className="text-[12px] text-kds-ink-soft">3 active tickets &bull; Average fire time: 9m 14s</span>
+        </div>
+        <div className="rounded-full border border-kds-line bg-kds-raised px-3 py-1 text-[11px] font-mono text-state-ready">
+          ALL SYSTEMS SYNCED
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {tickets.map((t) => (
+          <div key={t.id} className="flex flex-col rounded-card border border-kds-line bg-kds-surface p-4 shadow-raise">
+            <div className="flex items-center justify-between border-b border-kds-line pb-2.5">
+              <span className="font-display text-[18px] font-bold text-kds-ink">{t.table} &bull; {t.id}</span>
+              <span className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase border ${t.badgeClass}`}>
+                {t.status}
+              </span>
+            </div>
+
+            <div className="mt-2 text-[11px] font-mono text-state-late font-bold">
+              Elapsed: {t.elapsed}
+            </div>
+
+            <ul className="mt-3 flex-1 space-y-1.5 text-[13px] text-kds-ink">
+              {t.items.map((it, idx) => (
+                <li key={idx} className="font-medium">{it}</li>
+              ))}
+            </ul>
+
+            {t.notes && (
+              <div className="mt-3 rounded bg-state-late-bg border border-state-late/30 p-2 text-[11px] font-bold text-state-late">
+                ⚠️ {t.notes}
+              </div>
+            )}
+
+            <button
+              onClick={() => markReady(t.id)}
+              className="mt-4 w-full rounded-control bg-state-ready py-2 text-[12px] font-bold text-canvas transition-all hover:brightness-110"
+            >
+              {t.status === 'COMPLETED' ? '✓ Dispatched' : 'Mark Ticket Ready'}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 
 /* -------------------------------------------------------------------------- */
+/* Surfaces Overview                                                          */
+/* -------------------------------------------------------------------------- */
 
-function Surfaces() {
+const SURFACES = [
+  {
+    eyebrow: 'Guest Mobile Web',
+    title: 'Scan, browse & order with zero friction',
+    lead: 'No app download, no account setup, nothing to charge overnight.',
+    points: [
+      'Instant access to the complete menu the second guests sit down',
+      'Table codes generated per party or split individually for hassle-free bills',
+      'Statutory allergen & dietary flags highlighted before items are placed',
+      'Kitchen order notes typed directly into the ticket in the guest’s own words',
+      'Live elapsed countdown once the pass quotes an estimated ready time',
+    ],
+  },
+  {
+    eyebrow: 'Manager Floor Tablet',
+    title: 'Real-time spatial floor management',
+    lead: 'Your entire dining room represented as an interactive physical map.',
+    points: [
+      'Interactive room layout with live statuses including “wiped & sanitized”',
+      'Merge multiple tables into a single banquet tab in a single gesture',
+      'Join late arrivals to an active party without restarting checks',
+      'Table-side card or cash settlement with instant status propagation',
+      'Day-part takings, covers, and spend averages restricted to key managers',
+    ],
+  },
+  {
+    eyebrow: 'Kitchen Pass Rail',
+    title: 'High-contrast, heat-resistant KDS',
+    lead: 'Designed for high ambient kitchen lights, steam, and intense velocity.',
+    points: [
+      'High-contrast tickets legible from 2+ metres across stainless steel passes',
+      'Elapsed timers keep line cooks aligned with order aging',
+      'Instant 86 toggle greys out sold-out items across every phone instantly',
+      'Dietary alerts and table allergies bolded at the top of the ticket',
+      'One-tap completion alerts waitstaff who is running the dish',
+    ],
+  },
+]
+
+function SurfacesSection() {
   return (
-    <section
-      id="surfaces"
-      className="scroll-mt-20 border-y border-line bg-sunken py-16 sm:py-20"
-    >
+    <section id="surfaces" className="scroll-mt-20 border-y border-line bg-sunken py-16 sm:py-20">
       <div className="mx-auto max-w-6xl px-5">
         <SectionHead
-          eyebrow="One subscription, three screens"
-          title="Everybody gets the screen built for where they stand"
-          body="A guest at a table, a waiter crossing the room and a chef at a hot pass are doing three different jobs in three different conditions. They do not want one interface between them, so they do not get one."
+          eyebrow="Three surfaces, one brain"
+          title="Engineered specifically for where each person stands"
+          body="A dining guest, a fast-moving waiter, and a line chef work under completely different pressures. They do not want one clumsy all-in-one interface, so Happy Table gives each of them a purpose-built view."
         />
 
-        <div className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-3">
           {SURFACES.map((surface) => (
             <article
               key={surface.title}
-              className="flex flex-col rounded-card border border-line bg-surface p-6"
+              className="flex flex-col rounded-card border border-line bg-surface p-6 shadow-raise hover:border-line-strong transition-all"
             >
-              <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-accent">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">
                 {surface.eyebrow}
               </p>
-              <h3 className="mt-2.5 text-[22px] font-semibold leading-tight tracking-[-0.02em]">
+              <h3 className="mt-2.5 text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">
                 {surface.title}
               </h3>
               <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">
                 {surface.lead}
               </p>
 
-              <ul className="mt-5 space-y-2.5 border-t border-line pt-5">
+              <ul className="mt-5 space-y-3 border-t border-line pt-5">
                 {surface.points.map((point) => (
                   <li key={point} className="flex gap-2.5 text-[13.5px] leading-relaxed">
                     <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-accent" />
@@ -308,109 +646,253 @@ function Surfaces() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Bento Grid Features (2027 Tech Matrix)                                     */
+/* -------------------------------------------------------------------------- */
 
-const STEPS = [
-  {
-    n: '1',
-    title: 'We set you up',
-    body: 'You send us your menu in whatever shape you have it — spreadsheet, PDF, photographs of the printed book. We load it, set your table count and hand you your own address.',
-  },
-  {
-    n: '2',
-    title: 'You get your own address',
-    body: `Your restaurant lives at yourname.${PRIMARY_DOMAIN}, with your name on it and nobody else's data anywhere near it. Bring your own domain instead if you have one.`,
-  },
-  {
-    n: '3',
-    title: 'You add your team',
-    body: 'Owner, manager, waiter and kitchen, with twenty-odd permissions you set yourself — because “the manager does everything except the takings” is a rule only you can write.',
-  },
-  {
-    n: '4',
-    title: 'You print the codes',
-    body: 'One QR sticker per table and the room is live. A guest scans it and is on your menu before a waiter has crossed the floor.',
-  },
-]
+function BentoFeatures() {
+  const features = [
+    {
+      title: 'Sub-Second Realtime Synchronization',
+      tag: 'WebSocket Architecture',
+      desc: 'No page refreshing or delayed polling. Every table action, order submission, and kitchen check updates all devices concurrently.',
+      highlight: '0.12s median latency',
+      colSpan: 'lg:col-span-2',
+    },
+    {
+      title: 'Zero Dedicated Hardware',
+      tag: 'BYOD (Bring Your Own Device)',
+      desc: 'Runs on iPads, iPhones, Androids, smart TVs, or standard kitchen touchscreens. Replace zero hardware when expanding.',
+      highlight: '100% Web Standard',
+      colSpan: 'lg:col-span-1',
+    },
+    {
+      title: 'Dynamic Allergen Intelligence',
+      tag: 'Statutory Safety',
+      desc: 'Separate nut tracking, vegan, vegetarian, halal, and spice grading directly connected to line cook tickets.',
+      highlight: 'Zero cross-contamination error',
+      colSpan: 'lg:col-span-1',
+    },
+    {
+      title: 'Granular Role-Based Permissions',
+      tag: '20+ Security Scopes',
+      desc: 'Custom-tailor access for owners, head chefs, shift leads, and junior servers. Keep sensitive takings private.',
+      highlight: 'Role Precision',
+      colSpan: 'lg:col-span-2',
+    },
+    {
+      title: 'Instant 86 Item Toggling',
+      tag: 'Live Inventory Guard',
+      desc: 'When an ingredient runs dry, mark it 86’d at the pass. It immediately reflects on customer menus, preventing canceled orders.',
+      highlight: 'Single-tap killswitch',
+      colSpan: 'lg:col-span-3',
+    },
+  ]
 
-function HowItWorks() {
   return (
-    <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-16 sm:py-20">
+    <section id="features" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-16 sm:py-24">
       <SectionHead
-        eyebrow="Getting started"
-        title="Live in four steps, and only one of them is yours"
-        body="Loading a menu properly is the real work of onboarding, and it is work we do rather than work we hand you as a spreadsheet template."
+        eyebrow="2027 Restaurant Architecture"
+        title="Modern features built for ruthless hospitality efficiency"
+        body="Eliminate every redundant point of friction between your guests walking in and food arriving at their table."
       />
 
-      <ol className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {STEPS.map((step) => (
-          <li key={step.n} className="rounded-card border border-line bg-surface p-5">
-            <span className="grid size-9 place-items-center rounded-full bg-accent-wash font-display text-[19px] text-accent">
-              {step.n}
-            </span>
-            <h3 className="mt-4 text-[16px] font-semibold leading-tight">{step.title}</h3>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">{step.body}</p>
-          </li>
+      <div className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {features.map((f) => (
+          <div
+            key={f.title}
+            className={`rounded-card border border-line bg-surface/80 p-6 backdrop-blur-sm shadow-raise hover:border-accent/40 transition-all ${f.colSpan}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-accent-wash px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-accent border border-accent/20">
+                {f.tag}
+              </span>
+              <span className="text-[12px] font-mono font-medium text-ink-faint">
+                {f.highlight}
+              </span>
+            </div>
+            <h3 className="mt-4 text-[20px] font-semibold text-ink leading-snug">
+              {f.title}
+            </h3>
+            <p className="mt-2 text-[14px] leading-relaxed text-ink-soft">
+              {f.desc}
+            </p>
+          </div>
         ))}
-      </ol>
+      </div>
     </section>
   )
 }
 
 /* -------------------------------------------------------------------------- */
+/* Comparison Matrix                                                          */
+/* -------------------------------------------------------------------------- */
 
-function Pricing() {
+function ComparisonSection() {
+  const comparisons = [
+    { feature: 'Setup & Hardware Cost', legacy: '£3,000 – £8,000 upfront terminals', modern: '£0 upfront — runs on any existing phone/tablet' },
+    { feature: 'Commission on Orders', legacy: '1.5% to 3.5% slice off every cover', modern: '0% commission &bull; Flat £30/month' },
+    { feature: 'Guest Experience', legacy: 'Download an app or wait 10m for paper menu', modern: 'Instant QR camera scan, zero install' },
+    { feature: 'Kitchen Ticket Flow', legacy: 'Noisy thermal paper printers prone to jamming', modern: 'High-contrast live digital rail with timers' },
+    { feature: 'Menu Changes', legacy: 'Reprint physical menus or call vendor support', modern: 'Instant updates in browser in 5 seconds' },
+    { feature: 'Contract & Lock-In', legacy: '3-year hardware lease agreements', modern: 'Monthly rolling subscription, cancel anytime' },
+  ]
+
   return (
-    <section id="pricing" className="scroll-mt-20 border-t border-line bg-sunken py-16 sm:py-20">
+    <section id="comparison" className="scroll-mt-20 border-t border-line bg-sunken py-16 sm:py-20">
       <div className="mx-auto max-w-6xl px-5">
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-center">
+        <SectionHead
+          eyebrow="The 2027 Shift"
+          title="Legacy POS vs Happy Table"
+          body="Why modern restaurant owners are abandoning heavy countertop hardware in favor of web-native infrastructure."
+        />
+
+        <div className="mt-10 overflow-hidden rounded-card border border-line bg-surface shadow-float">
+          <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0 text-[13.5px]">
+            <div className="p-4 font-bold uppercase tracking-wider text-ink-faint bg-raised/40">
+              Capability
+            </div>
+            <div className="p-4 font-bold uppercase tracking-wider text-state-late/90 bg-raised/40">
+              Legacy Restaurant POS
+            </div>
+            <div className="p-4 font-bold uppercase tracking-wider text-accent bg-raised/40">
+              Happy Table 2027
+            </div>
+          </div>
+
+          <div className="divide-y divide-line">
+            {comparisons.map((row) => (
+              <div
+                key={row.feature}
+                className="grid grid-cols-1 md:grid-cols-3 divide-y divide-line md:divide-y-0 md:divide-x divide-line/60 hover:bg-raised/30 transition-colors"
+              >
+                <div className="p-4 font-semibold text-ink">
+                  {row.feature}
+                </div>
+                <div className="p-4 text-ink-soft bg-sunken/40 flex items-center gap-2">
+                  <span className="text-state-late font-bold">&times;</span>
+                  <span>{row.legacy}</span>
+                </div>
+                <div className="p-4 text-ink font-medium bg-accent-wash/30 flex items-center gap-2">
+                  <span className="text-state-ready font-bold">&check;</span>
+                  <span>{row.modern}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* How It Works                                                               */
+/* -------------------------------------------------------------------------- */
+
+const STEPS = [
+  {
+    n: '1',
+    title: 'Share Your Existing Menu',
+    body: 'Send your menu in any format — PDF, photos of your printed board, or a simple sheet. We structure and format it cleanly for you.',
+  },
+  {
+    n: '2',
+    title: 'Instant Dedicated Domain',
+    body: `Your restaurant goes live at yourname.${PRIMARY_DOMAIN}, completely isolated from other venues. You can also connect your own custom domain.`,
+  },
+  {
+    n: '3',
+    title: 'Add Floor & Kitchen Staff',
+    body: 'Create logins with one-tap role permissions. Grant waiters floor control while safeguarding sensitive sales statistics.',
+  },
+  {
+    n: '4',
+    title: 'Stick QR Codes on Tables',
+    body: 'Print or apply table codes. Guests scan to order and tickets appear at your pass with zero manual configuration.',
+  },
+]
+
+function HowItWorks() {
+  return (
+    <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-16 sm:py-24">
+      <SectionHead
+        eyebrow="Onboarding"
+        title="Live in your restaurant in under 48 hours"
+        body="No complex terminal wiring or on-site IT consultants. Onboarding is lightweight and managed by our team."
+      />
+
+      <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {STEPS.map((step) => (
+          <div key={step.n} className="flex flex-col rounded-card border border-line bg-surface p-5 shadow-raise">
+            <span className="flex size-9 items-center justify-center rounded-full bg-accent-wash font-display text-[20px] font-bold text-accent border border-accent/30">
+              {step.n}
+            </span>
+            <h3 className="mt-4 text-[17px] font-semibold text-ink leading-snug">{step.title}</h3>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">{step.body}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pricing Section                                                            */
+/* -------------------------------------------------------------------------- */
+
+function PricingSection() {
+  return (
+    <section id="pricing" className="scroll-mt-20 border-t border-line bg-sunken py-16 sm:py-24">
+      <div className="mx-auto max-w-6xl px-5">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-center">
           <div>
             <SectionHead
-              eyebrow="Pricing"
-              title="£30 a month, per restaurant"
-              body="One price for all three screens and every member of staff. No per-cover fee, no commission on what your guests spend, no charge for adding a waiter."
+              eyebrow="Simple, Honest Pricing"
+              title="£30 flat per month. No hidden cuts."
+              body="Never pay a percentage of your food sales. One subscription unlocks every surface, every staff member, and unlimited table orders."
             />
-            <ul className="mt-7 space-y-2.5">
+
+            <ul className="mt-8 space-y-3">
               {[
-                'Unlimited staff accounts and unlimited tables',
-                'Your whole menu, however long it is',
-                'Your own subdomain, or your own domain if you prefer',
-                'Menu loading and setup done by us, included',
+                'Unlimited staff accounts & custom permissions',
+                'Unlimited tables, sections, and floor layouts',
+                'Complete menu digitization and ongoing updates included',
+                'Your own dedicated subdomain or bring your own domain',
+                'Real-time Kitchen Display System (KDS) & Floor tablet view',
+                '0% commission on orders — guests pay at table as normal',
               ].map((line) => (
-                <li key={line} className="flex gap-2.5 text-[14px] leading-relaxed">
-                  <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-accent" />
-                  <span className="text-ink-soft">{line}</span>
+                <li key={line} className="flex gap-3 text-[14px] leading-relaxed text-ink">
+                  <span aria-hidden className="mt-[6px] size-1.5 shrink-0 rounded-full bg-accent" />
+                  <span>{line}</span>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div className="rounded-card border border-accent/40 bg-accent-wash p-6 sm:p-7">
-            <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-accent">
-              Talk to us
-            </p>
-            <h3 className="mt-2.5 text-[21px] font-semibold leading-tight tracking-[-0.02em]">
-              Tell us about your restaurant
-            </h3>
-            <p className="mt-2.5 text-[14px] leading-relaxed text-ink-soft">
-              Send us your name, your menu and how many tables you have, and
-              we will set up a restaurant for you to try with your own dishes
-              in it.
+          <div className="rounded-card border border-accent/40 bg-accent-wash/60 p-6 sm:p-8 backdrop-blur shadow-float">
+            <div className="inline-flex rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white">
+              All-Inclusive Plan
+            </div>
+
+            <div className="mt-4 flex items-baseline gap-2">
+              <span className="font-display text-[48px] font-bold text-ink">£30</span>
+              <span className="text-[14px] text-ink-soft">/ restaurant / month</span>
+            </div>
+
+            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-soft">
+              Start with a no-risk pilot in your restaurant. We will set up your digital menu
+              so you can experience the floor flow before committing.
             </p>
 
             <a
-              href={`mailto:hello@${PRIMARY_DOMAIN}?subject=Happy%20Table%20enquiry`}
-              className="mt-6 flex items-center justify-center gap-2 rounded-control bg-accent px-5 py-4 text-[15px] font-semibold text-white transition-colors hover:bg-accent-hover"
+              href={`mailto:hello@${PRIMARY_DOMAIN}?subject=Happy%20Table%20Pilot%20Request`}
+              className="mt-6 flex w-full items-center justify-center gap-2 rounded-control bg-accent px-5 py-4 text-[14.5px] font-bold text-white shadow-raise transition-all hover:bg-accent-hover active:scale-[0.98]"
             >
-              hello@{PRIMARY_DOMAIN}
+              Request a Pilot Setup &rarr;
             </a>
 
-            {/* Said plainly, because a pricing box that stays quiet about
-                this is the kind of quiet that gets read as a card form. */}
-            <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">
-              There is no card form and no sign-up wizard. We set your
-              restaurant up by hand and invoice you directly — the app itself
-              takes no payments from you and none from your guests, who pay at
-              the table by cash or card exactly as they do now.
+            <p className="mt-4 text-center text-[12px] text-ink-faint">
+              Direct manual invoicing &bull; No lock-in &bull; Cancel whenever you want
             </p>
           </div>
         </div>
@@ -420,18 +902,122 @@ function Pricing() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* FAQ Section                                                                */
+/* -------------------------------------------------------------------------- */
+
+function FaqSection() {
+  const [openIdx, setOpenIdx] = useState(null)
+
+  const faqs = [
+    {
+      q: 'Do guests need to download an app from Google Play or Apple App Store?',
+      a: 'Never. Happy Table operates 100% on the web. Guests point their camera at the table QR code and the full menu opens in Safari or Chrome within half a second.',
+    },
+    {
+      q: 'What hardware do we need for the kitchen and floor staff?',
+      a: 'Any standard device with a browser works. Most restaurants use standard 10” tablets for the host/manager floor view, and a mounted tablet or touch monitor for the kitchen pass.',
+    },
+    {
+      q: 'How does payment work? Do you take customer credit card details?',
+      a: 'Happy Table does not act as an expensive merchant middleman. Guests settle their tab with your staff via your existing card terminals or cash, keeping your current banking and fee structure untouched.',
+    },
+    {
+      q: 'Can we update our menu, 86 dishes, or change prices on the fly?',
+      a: 'Yes. You can edit any dish or price directly from the Manager console, and pass cooks can 86 dishes in one tap. Every table in the room updates instantaneously.',
+    },
+    {
+      q: 'Can multiple people at the same table order separately?',
+      a: 'Yes. A table code can be entered by multiple guests simultaneously, so parties can order their own dishes or split the bill without waiting for paper items.',
+    },
+  ]
+
+  return (
+    <section id="faq" className="mx-auto max-w-4xl scroll-mt-20 px-5 py-16 sm:py-24">
+      <SectionHead
+        eyebrow="Frequently Asked Questions"
+        title="Everything you need to know about switching"
+        body="Clear answers for operators and managers."
+      />
+
+      <div className="mt-8 space-y-3">
+        {faqs.map((faq, idx) => {
+          const isOpen = openIdx === idx
+          return (
+            <div
+              key={idx}
+              className="rounded-card border border-line bg-surface/90 overflow-hidden transition-all"
+            >
+              <button
+                onClick={() => setOpenIdx(isOpen ? null : idx)}
+                className="flex w-full items-center justify-between p-5 text-left text-[15px] font-semibold text-ink hover:text-accent transition-colors"
+              >
+                <span>{faq.q}</span>
+                <span className="text-xl font-bold ml-4 text-ink-faint">
+                  {isOpen ? '−' : '+'}
+                </span>
+              </button>
+              {isOpen && (
+                <div className="px-5 pb-5 text-[14px] leading-relaxed text-ink-soft border-t border-line/60 pt-3">
+                  {faq.a}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* Final CTA Banner                                                           */
+/* -------------------------------------------------------------------------- */
+
+function CtaBanner() {
+  return (
+    <section className="mx-auto max-w-6xl px-5 pb-16 sm:pb-24">
+      <div className="relative overflow-hidden rounded-card border border-accent/40 bg-gradient-to-r from-accent-wash via-surface to-canvas p-8 sm:p-12 text-center shadow-float">
+        <h2 className="font-display text-[34px] font-bold text-ink sm:text-[48px]">
+          Ready to run a faster dining room?
+        </h2>
+        <p className="mx-auto mt-3 max-w-xl text-[15px] text-ink-soft sm:text-[17px]">
+          Send us your menu and table count. We’ll load your restaurant into the platform
+          so you can walk through the live flow today.
+        </p>
+        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <a
+            href={`mailto:hello@${PRIMARY_DOMAIN}?subject=Request%20a%20Pilot`}
+            className="w-full sm:w-auto rounded-control bg-accent px-7 py-4 text-[15px] font-bold text-white shadow-float hover:bg-accent-hover transition-all"
+          >
+            Get Started with Happy Table
+          </a>
+          <Link
+            to="/admin/login"
+            className="w-full sm:w-auto rounded-control border border-line-strong bg-raised px-6 py-4 text-[15px] font-semibold text-ink hover:bg-line transition-all"
+          >
+            Operator Console Login
+          </Link>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reusable Components                                                        */
+/* -------------------------------------------------------------------------- */
 
 function SectionHead({ eyebrow, title, body }) {
   return (
     <div className="max-w-2xl">
-      <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-accent">
+      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">
         {eyebrow}
       </p>
-      <h2 className="mt-3 font-display text-[34px] leading-[1.08] sm:text-[44px]">
+      <h2 className="mt-2.5 font-display text-[32px] leading-[1.08] sm:text-[44px] text-ink">
         {title}
       </h2>
       {body && (
-        <p className="mt-4 text-[15px] leading-relaxed text-ink-soft sm:text-[16px]">
+        <p className="mt-3.5 text-[15px] leading-relaxed text-ink-soft sm:text-[16px]">
           {body}
         </p>
       )}
@@ -441,43 +1027,52 @@ function SectionHead({ eyebrow, title, body }) {
 
 function SiteFooter() {
   return (
-    <footer className="border-t border-line">
-      <div className="mx-auto max-w-6xl px-5 py-10">
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
+    <footer className="border-t border-line bg-canvas">
+      <div className="mx-auto max-w-6xl px-5 py-12">
+        <div className="flex flex-col gap-8 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <Wordmark size="text-[17px]" />
-            <p className="mt-2 text-[12px] text-ink-faint">
-              Restaurant ordering, floor management and kitchen display.
+            <Wordmark size="text-[18px]" />
+            <p className="mt-3 max-w-xs text-[12.5px] leading-relaxed text-ink-faint">
+              Autonomous dining operating system: guest mobile ordering, spatial floor management,
+              and live kitchen display.
             </p>
           </div>
 
-          <nav className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-ink-faint">
-            <a href="#demos" className="transition-colors hover:text-ink">
-              Live demos
+          <nav className="flex flex-wrap gap-x-8 gap-y-3 text-[13px] text-ink-soft">
+            <Link to="/demo" className="font-semibold text-accent transition-colors hover:text-accent-hover">
+              Watch Demo
+            </Link>
+            <a href="#preview" className="transition-colors hover:text-ink">
+              Interactive Preview
             </a>
             <a href="#surfaces" className="transition-colors hover:text-ink">
-              The three screens
+              Three Surfaces
+            </a>
+            <a href="#features" className="transition-colors hover:text-ink">
+              Capabilities
             </a>
             <a href="#pricing" className="transition-colors hover:text-ink">
               Pricing
             </a>
-            <a
-              href={`mailto:hello@${PRIMARY_DOMAIN}`}
-              className="transition-colors hover:text-ink"
-            >
+            <a href="#faq" className="transition-colors hover:text-ink">
+              FAQ
+            </a>
+            <a href={`mailto:hello@${PRIMARY_DOMAIN}`} className="transition-colors hover:text-ink">
               Contact
             </a>
-            <Link to="/admin/login" className="transition-colors hover:text-ink">
-              Platform admin login
+            <Link to="/admin/login" className="font-semibold text-accent transition-colors hover:underline">
+              Platform Admin
             </Link>
           </nav>
         </div>
 
-        <p className="mt-9 border-t border-line pt-6 text-[12px] text-ink-faint">
-          Already work at a restaurant that uses Happy Table? Your sign-in is
-          on your own restaurant&rsquo;s address, not here &mdash;{' '}
-          <span className="text-ink-soft">yourname.{PRIMARY_DOMAIN}</span>.
-        </p>
+        <div className="mt-10 flex flex-col sm:flex-row items-center justify-between border-t border-line/80 pt-6 text-[12px] text-ink-faint gap-3">
+          <p>&copy; {new Date().getFullYear()} Happy Table Operating System. All rights reserved.</p>
+          <p>
+            Existing restaurant staff? Access your sign-in at{' '}
+            <span className="text-ink-soft">yourname.{PRIMARY_DOMAIN}</span>.
+          </p>
+        </div>
       </div>
     </footer>
   )

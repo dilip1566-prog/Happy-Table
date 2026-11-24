@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   COLUMN_ROLES,
   DELIMITER_LABEL,
@@ -13,10 +13,11 @@ import {
   usableRows,
 } from '../../lib/menuImport'
 import { formatMoney } from '../../lib/format'
-import { inputClass } from '../../components/ui'
+import { Banner, Button, inputClass } from '../../components/ui'
+import { extractSheetTsv, parseExcelFile } from '../../lib/excelParser'
 
 /**
- * Paste a menu in, check what we understood, then commit.
+ * Upload an Excel file or paste a menu in, check what we understood, then commit.
  *
  * The two halves below exist for the two ways this goes wrong, and they are
  * different problems.
@@ -25,15 +26,16 @@ import { inputClass } from '../../components/ui'
  * The column mapper catches a bad *reading*, which is the far commoner and
  * far nastier failure: no two restaurants' spreadsheets have the same column
  * order, so a fixed order gets one of them right and silently shreds the
- * rest. Before the mapper existed, a paste shaped `no, name, description,
- * price` reported "price is not a number" on every single row — true, and
- * completely useless, because the real problem was two columns to the left.
- *
- * So the reading is shown as a thing you can see and change, and the
- * detection is only ever a first guess.
+ * rest.
  */
-export function MenuPaste({ paste, categories = [] }) {
+export function MenuPaste({ paste, categories = [], initialInputMode = 'upload' }) {
   const { text, setText, grid, mapping, setRole, rows, fallback, setFallback } = paste
+
+  const [inputMode, setInputMode] = useState(initialInputMode)
+  const [fileInfo, setFileInfo] = useState(null)
+  const [fileError, setFileError] = useState(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const fileInputRef = useRef(null)
 
   const good = useMemo(() => usableRows(rows), [rows])
   const bad = useMemo(() => rows.filter((row) => row.problem), [rows])
@@ -41,29 +43,197 @@ export function MenuPaste({ paste, categories = [] }) {
 
   const needsSection = grid.width > 0 && mapping.category == null
 
+  const onFileSelect = async (event) => {
+    const file = event.target.files?.[0]
+    if (file) await handleFile(file)
+  }
+
+  const handleFile = async (file) => {
+    setFileError(null)
+    try {
+      const parsed = await parseExcelFile(file)
+      setFileInfo(parsed)
+      setText(parsed.tsv)
+    } catch (err) {
+      setFileError(err.message || 'Failed to read Excel file.')
+    }
+  }
+
+  const handleDrop = async (event) => {
+    event.preventDefault()
+    setIsDragging(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) await handleFile(file)
+  }
+
+  const handleSheetChange = (sheetName) => {
+    if (!fileInfo?.workbook) return
+    const tsv = extractSheetTsv(fileInfo.workbook, sheetName)
+    setFileInfo((prev) => ({ ...prev, activeSheet: sheetName, tsv }))
+    setText(tsv)
+  }
+
+  const clearFile = () => {
+    setFileInfo(null)
+    setText('')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
   return (
-    <div className="space-y-3">
-      <div>
-        <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-faint">
-          Paste from a spreadsheet
-        </label>
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          rows={7}
-          spellCheck="false"
-          placeholder={MENU_PASTE_EXAMPLE}
-          className="w-full rounded-control border border-line-strong bg-surface px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-accent"
-        />
-        <p className="mt-1.5 text-[12px] leading-relaxed text-ink-faint">
-          Any column order. Paste it as it comes — out of Excel, Sheets, a Word
-          table or a PDF — and check the columns we read it as, below.
-        </p>
+    <div className="space-y-4">
+      <div className="flex gap-1.5 rounded-control border border-line bg-sunken p-1">
+        <button
+          type="button"
+          onClick={() => setInputMode('upload')}
+          className={`flex-1 rounded-[6px] px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+            inputMode === 'upload' ? 'bg-raised text-ink shadow-sm' : 'text-ink-faint hover:text-ink'
+          }`}
+        >
+          Upload Excel (.xlsx, .xls, .csv)
+        </button>
+        <button
+          type="button"
+          onClick={() => setInputMode('paste')}
+          className={`flex-1 rounded-[6px] px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+            inputMode === 'paste' ? 'bg-raised text-ink shadow-sm' : 'text-ink-faint hover:text-ink'
+          }`}
+        >
+          Paste text manually
+        </button>
       </div>
+
+      {inputMode === 'upload' ? (
+        <div className="space-y-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={onFileSelect}
+            className="hidden"
+          />
+
+          {!fileInfo ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                setIsDragging(true)
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-card border-2 border-dashed p-6 text-center transition-all ${
+                isDragging
+                  ? 'border-accent bg-accent-wash scale-[0.99]'
+                  : 'border-line-strong bg-surface hover:border-accent hover:bg-sunken'
+              }`}
+            >
+              <span className="grid size-12 place-items-center rounded-full bg-accent-wash text-accent">
+                <svg className="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+              </span>
+              <p className="mt-3 text-[14px] font-semibold text-ink">
+                Choose an Excel spreadsheet or drag it here
+              </p>
+              <p className="mt-1 text-[12px] text-ink-faint">
+                Supports .xlsx, .xls, and .csv files
+              </p>
+              <div className="mt-3">
+                <a
+                  href="/sample-menu-template.xlsx"
+                  download="happy-table-menu-template.xlsx"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface px-3 py-1.5 text-[12px] font-semibold text-accent shadow-xs hover:border-accent hover:bg-raised"
+                >
+                  <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  </svg>
+                  Download sample Excel template (.xlsx)
+                </a>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-state-ready/30 bg-state-ready-bg/50 p-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className="grid size-8 place-items-center rounded-full bg-state-ready text-white">
+                  <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                  </svg>
+                </span>
+                <div>
+                  <p className="text-[13px] font-semibold text-ink">
+                    {fileInfo.fileName}{' '}
+                    <span className="font-normal text-ink-faint">
+                      ({Math.round(fileInfo.fileSize / 1024)} KB)
+                    </span>
+                  </p>
+                  <p className="text-[11.5px] text-state-ready">
+                    Loaded successfully into menu parser
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {fileInfo.sheetNames.length > 1 && (
+                  <select
+                    value={fileInfo.activeSheet}
+                    onChange={(e) => handleSheetChange(e.target.value)}
+                    className={`${inputClass} !py-1 !text-[12px]`}
+                  >
+                    {fileInfo.sheetNames.map((name) => (
+                      <option key={name} value={name}>
+                        Sheet: {name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Change file
+                </Button>
+                <Button size="sm" variant="quiet" onClick={clearFile}>
+                  Remove
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {fileError && (
+            <Banner tone="bad" onDismiss={() => setFileError(null)}>
+              {fileError}
+            </Banner>
+          )}
+        </div>
+      ) : (
+        <div>
+          <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-faint">
+            Paste from a spreadsheet or document
+          </label>
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            rows={7}
+            spellCheck="false"
+            placeholder={MENU_PASTE_EXAMPLE}
+            className="w-full rounded-control border border-line-strong bg-surface px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-accent"
+          />
+          <p className="mt-1.5 text-[12px] leading-relaxed text-ink-faint">
+            Any column order. Paste it as it comes — out of Excel, Sheets, a Word table or a PDF.
+          </p>
+        </div>
+      )}
 
       {grid.width > 0 && (
         <>
-          <ColumnMapper grid={grid} mapping={mapping} setRole={setRole} />
+          <ColumnMapper
+            grid={grid}
+            mapping={mapping}
+            setRole={setRole}
+            onReset={paste.resetMapping}
+          />
 
           {needsSection && (
             <SectionFallback
@@ -123,33 +293,83 @@ export function MenuPaste({ paste, categories = [] }) {
  * nothing, but "Column 2 — Lamb Rogan Josh" makes a wrong guess obvious at a
  * glance, with no counting across the textarea.
  */
-function ColumnMapper({ grid, mapping, setRole }) {
+function ColumnMapper({ grid, mapping, setRole, onReset }) {
   const sampleOf = (index) => {
-    const found = grid.rows.find((row) => (row.fields[index] ?? '').trim())
-    return found ? found.fields[index].trim() : ''
+    const nonHeaders = grid.rows
+      .slice(0, 3)
+      .map((row) => (row.fields[index] ?? '').trim())
+      .filter(Boolean)
+    return nonHeaders.join(', ') || ''
   }
 
+  const missingPrice = mapping.price == null
+  const missingName = mapping.name == null
+
   return (
-    <div className="rounded-card border border-line bg-sunken p-3.5">
-      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-          We read {grid.width} {grid.width === 1 ? 'column' : 'columns'}, split on{' '}
-          {DELIMITER_LABEL[grid.delimiter] ?? 'commas'}
-        </p>
-        <p className="text-[11px] text-ink-faint">Change any that look wrong</p>
+    <div className="space-y-3 rounded-card border border-line bg-sunken p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
+            Detected {grid.width} {grid.width === 1 ? 'column' : 'columns'}
+            {grid.header ? ' · Header matched' : ''}
+          </p>
+          <p className="text-[12px] text-ink-soft">
+            Verify each column’s role below
+          </p>
+        </div>
+        {onReset && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="text-[11.5px] font-medium text-accent hover:underline"
+          >
+            Re-detect columns
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {(missingPrice || missingName) && (
+        <div className="rounded-control border border-amber-500/30 bg-amber-500/10 p-2.5 text-[12px] text-amber-200">
+          ⚠️ <strong>Column matching needed:</strong>{' '}
+          {missingPrice && missingName
+            ? 'Please choose which column is the Dish Name and which is the Price from the dropdowns below.'
+            : missingPrice
+              ? 'Please choose which column is the Price from the dropdowns below.'
+              : 'Please choose which column is the Dish Name from the dropdowns below.'}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: grid.width }, (_, index) => {
           const role = roleOfColumn(mapping, index)
           const sample = sampleOf(index)
+          const headerName = grid.header?.[index]
+
           return (
-            <label key={index} className="block">
+            <div
+              key={index}
+              className={`rounded-control border p-2.5 transition-colors ${
+                role === 'name' || role === 'price'
+                  ? 'border-accent/40 bg-accent-wash/30'
+                  : 'border-line bg-surface'
+              }`}
+            >
+              <div className="mb-1 flex items-center justify-between">
+                <span className="truncate text-[11.5px] font-bold text-ink" title={headerName}>
+                  {headerName || `Column ${index + 1}`}
+                </span>
+                {role !== 'ignore' && (
+                  <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-soft">
+                    {role}
+                  </span>
+                )}
+              </div>
+
               <select
                 value={role}
                 onChange={(event) => setRole(index, event.target.value)}
-                className={`${inputClass} h-9 text-[13px] ${
-                  role === 'ignore' ? 'text-ink-faint' : ''
+                className={`${inputClass} !h-8 !py-0.5 text-[12.5px] ${
+                  role === 'ignore' ? 'text-ink-faint' : 'font-medium'
                 }`}
               >
                 {COLUMN_ROLES.map((option) => (
@@ -158,12 +378,14 @@ function ColumnMapper({ grid, mapping, setRole }) {
                   </option>
                 ))}
               </select>
-              <span className="mt-1 block truncate text-[11px] text-ink-faint" title={sample}>
-                {grid.header?.[index]
-                  ? `${grid.header[index]} · ${sample || '—'}`
-                  : sample || <em>empty</em>}
+
+              <span
+                className="mt-1 block truncate text-[11px] text-ink-faint"
+                title={sample}
+              >
+                Sample: {sample || <em className="text-ink-faint">empty</em>}
               </span>
-            </label>
+            </div>
           )
         })}
       </div>
@@ -341,6 +563,7 @@ export function useMenuPaste({ categories = [], defaultCategory = 'mains' } = {}
     grid,
     mapping,
     setRole,
+    resetMapping: () => setOverrides(null),
     rows,
     fallback,
     setFallback,

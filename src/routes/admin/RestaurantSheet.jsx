@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   addMenuItemToRestaurant,
+  addStaff,
   bulkAddMenuItems,
   deleteMenuItemFromRestaurant,
   fetchRestaurantMenu,
+  fetchRestaurantStaff,
+  sendPasswordReset,
   updateRestaurant,
 } from '../../data'
+import { roleLabel } from '../../auth/permissions'
 import { publicTenantUrl, tenantUrl } from '../../tenant/resolve'
 import { formatMoney } from '../../lib/format'
 import { slugifyCategory, usableRows } from '../../lib/menuImport'
@@ -48,14 +52,21 @@ export default function RestaurantSheet({ restaurant, onClose, onChanged }) {
         <TabButton active={tab === 'menu'} onClick={() => setTab('menu')}>
           Menu
         </TabButton>
+        <TabButton active={tab === 'staff'} onClick={() => setTab('staff')}>
+          Team & Logins
+        </TabButton>
         <TabButton active={tab === 'account'} onClick={() => setTab('account')}>
           Account
         </TabButton>
       </div>
 
-      {tab === 'menu' ? (
+      {tab === 'menu' && (
         <MenuManager restaurant={restaurant} onChanged={onChanged} />
-      ) : (
+      )}
+      {tab === 'staff' && (
+        <StaffManager restaurant={restaurant} onChanged={onChanged} />
+      )}
+      {tab === 'account' && (
         <AccountPanel restaurant={restaurant} onChanged={onChanged} />
       )}
     </Sheet>
@@ -473,6 +484,7 @@ function BulkImporter({ restaurant, onDone }) {
           name: row.name,
           price: row.price,
           no: row.no,
+          code: row.code ?? null,
           category: row.category,
           categoryLabel: row.categoryLabel,
           description: row.description,
@@ -647,6 +659,241 @@ function AccountPanel({ restaurant, onChanged }) {
           they hire.
         </p>
       </section>
+    </div>
+  )
+}
+
+function StaffManager({ restaurant, onChanged }) {
+  const [staff, setStaff] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [adding, setAdding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [resetting, setResetting] = useState(null)
+  const [form, setForm] = useState({
+    name: '',
+    role: 'waiter',
+    email: '',
+    password: '',
+  })
+
+  const triggerReset = async (person) => {
+    setResetting(person.id)
+    setError(null)
+    try {
+      await sendPasswordReset(person.email)
+      setNotice(`Sent password reset email to ${person.email}.`)
+    } catch (err) {
+      setError(err)
+    } finally {
+      setResetting(null)
+    }
+  }
+
+  const load = () => {
+    let alive = true
+    setLoading(true)
+    fetchRestaurantStaff(restaurant.id)
+      .then((rows) => {
+        if (alive) {
+          setStaff(rows)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (alive) {
+          setError(err)
+          setLoading(false)
+        }
+      })
+    return () => {
+      alive = false
+    }
+  }
+
+  useEffect(() => {
+    return load()
+  }, [restaurant.id])
+
+  const set = (field) => (event) => {
+    setError(null)
+    setForm((f) => ({ ...f, [field]: event.target.value }))
+  }
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await addStaff({
+        restaurantId: restaurant.id,
+        name: form.name,
+        role: form.role,
+        email: form.email,
+        password: form.password,
+      })
+      setNotice(`Created ${form.role} login for ${form.name.trim()} (${form.email.trim()}).`)
+      setForm({ name: '', role: 'waiter', email: '', password: '' })
+      setAdding(false)
+      load()
+      onChanged?.()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-[16px] font-semibold text-ink">Staff Logins</h3>
+          <p className="text-[12px] text-ink-faint">
+            Manage owner and employee logins for {restaurant.name}
+          </p>
+        </div>
+        {!adding && (
+          <Button size="sm" onClick={() => setAdding(true)}>
+            + Add Staff Login
+          </Button>
+        )}
+      </div>
+
+      {notice && (
+        <Banner tone="good" onDismiss={() => setNotice(null)}>
+          {notice}
+        </Banner>
+      )}
+
+      {error && (
+        <Banner tone="bad" onDismiss={() => setError(null)}>
+          {error}
+        </Banner>
+      )}
+
+      {adding && (
+        <form
+          onSubmit={submit}
+          className="space-y-3.5 rounded-card border border-line bg-sunken p-4"
+          noValidate
+        >
+          <div className="flex items-center justify-between border-b border-line pb-2.5">
+            <span className="text-[13px] font-semibold text-ink">New Employee or Owner Login</span>
+            <button
+              type="button"
+              onClick={() => setAdding(false)}
+              className="text-[12px] text-ink-faint hover:text-ink"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Full Name">
+              <input
+                required
+                autoFocus
+                value={form.name}
+                onChange={set('name')}
+                placeholder="Simran Kaur"
+                className={inputClass}
+              />
+            </Field>
+
+            <Field label="Role">
+              <select value={form.role} onChange={set('role')} className={inputClass}>
+                <option value="owner">Owner (Full control & takings)</option>
+                <option value="manager">Manager (Floor, menu & billing)</option>
+                <option value="waiter">Waiter (Floor & seating)</option>
+                <option value="kitchen">Kitchen (Pass & 86 list)</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Email Address">
+              <input
+                required
+                type="email"
+                value={form.email}
+                onChange={set('email')}
+                placeholder="simran@restaurant.co.uk"
+                className={inputClass}
+              />
+            </Field>
+
+            <Field label="Password" hint="At least 8 characters">
+              <input
+                required
+                type="password"
+                value={form.password}
+                onChange={set('password')}
+                placeholder="••••••••"
+                className={inputClass}
+              />
+            </Field>
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <Button type="submit" size="sm" disabled={busy}>
+              {busy ? 'Creating Login…' : 'Create Login'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="quiet"
+              onClick={() => setAdding(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="py-8 text-center">
+          <Spinner label="Loading staff…" />
+        </div>
+      ) : staff && staff.length > 0 ? (
+        <div className="divide-y divide-line rounded-card border border-line bg-surface">
+          {staff.map((person) => (
+            <div
+              key={person.id}
+              className="flex items-center justify-between gap-3 px-4 py-3"
+            >
+              <div>
+                <p className="text-[14px] font-semibold text-ink">
+                  {person.name}{' '}
+                  <span className="ml-1.5 rounded-pill bg-sunken px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-ink-soft">
+                    {roleLabel(person.role)}
+                  </span>
+                </p>
+                <p className="text-[12.5px] text-ink-faint">{person.email}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={resetting === person.id}
+                  onClick={() => triggerReset(person)}
+                >
+                  {resetting === person.id ? 'Sending…' : 'Send reset link'}
+                </Button>
+                <span className="rounded-pill bg-state-ready-bg px-2.5 py-0.5 text-[11px] font-semibold text-state-ready">
+                  Active
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-card border border-line bg-sunken p-6 text-center text-[13px] text-ink-faint">
+          No staff logins created yet for this restaurant.
+          Click “+ Add Staff Login” above to create an owner or employee login.
+        </div>
+      )}
     </div>
   )
 }

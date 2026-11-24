@@ -34,7 +34,7 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
     currency: 'GBP',
     customDomain: '',
   })
-  const [menuMode, setMenuMode] = useState('starter')
+  const [menuMode, setMenuMode] = useState('excel')
   const [ownerMode, setOwnerMode] = useState('invite')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -72,8 +72,8 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
       const problem = passwordProblem(form.ownerPassword)
       if (problem) return problem
     }
-    if (menuMode === 'paste' && !usableRows(rows).length) {
-      return 'Paste at least one dish, or choose another menu option.'
+    if ((menuMode === 'paste' || menuMode === 'excel') && !usableRows(rows).length) {
+      return 'Upload an Excel file or paste at least one dish, or choose another menu option.'
     }
     return null
   })()
@@ -265,6 +265,12 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
             onChange={setMenuMode}
             options={[
               {
+                value: 'excel',
+                label: 'Upload Excel spreadsheet (.xlsx, .xls, .csv)',
+                badge: 'Recommended',
+                hint: 'Drag and drop or select an Excel/CSV file with dishes, prices, categories, and descriptions. Parsed live before saving.',
+              },
+              {
                 value: 'starter',
                 label: 'Start from a template',
                 badge: `${STARTER_MENU.length} dishes`,
@@ -272,7 +278,7 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
               },
               {
                 value: 'paste',
-                label: 'Paste their real menu now',
+                label: 'Paste table text manually',
                 hint: 'Straight out of a spreadsheet. You see what we parsed before anything is saved.',
               },
               {
@@ -283,8 +289,12 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
             ]}
           />
 
-          {menuMode === 'paste' && (
-            <MenuPaste paste={paste} categories={STARTER_CATEGORIES} />
+          {(menuMode === 'excel' || menuMode === 'paste') && (
+            <MenuPaste
+              paste={paste}
+              categories={STARTER_CATEGORIES}
+              initialInputMode={menuMode === 'excel' ? 'upload' : 'paste'}
+            />
           )}
         </section>
 
@@ -312,13 +322,14 @@ function menuPayload(mode, rows) {
   if (mode === 'starter') {
     return { initialMenu: STARTER_MENU, categories: STARTER_CATEGORIES }
   }
-  if (mode === 'paste') {
+  if (mode === 'paste' || mode === 'excel') {
     const good = usableRows(rows)
     return {
       initialMenu: good.map((row) => ({
         name: row.name,
         price: row.price,
         no: row.no,
+        code: row.code ?? null,
         category: row.category,
         categoryLabel: row.categoryLabel,
         description: row.description,

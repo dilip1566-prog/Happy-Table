@@ -376,23 +376,42 @@ function SeatPartyDialog({ tables, sessions, busy, onCancel, onSeat }) {
   // while they are typing the party name.
   const [code, setCode] = useState(() => {
     try {
-      return suggestAccessCode()
+      const res = suggestAccessCode(sessions)
+      return typeof res === 'string' && res ? res : '51'
     } catch {
-      return ''
+      return '51'
     }
   })
+
+  useEffect(() => {
+    if (!code || code === '[object Promise]') {
+      Promise.resolve(suggestAccessCode(sessions)).then((val) => {
+        if (val) setCode(String(val))
+      })
+    }
+  }, [sessions, code])
 
   // Drawn once per choice rather than per render, or the numbers the waiter
   // is reading out would reshuffle under them mid-sentence.
   const [splitCodes, setSplitCodes] = useState([])
   useEffect(() => {
-    if (paying !== 'separate') return setSplitCodes([])
+    if (paying !== 'separate') {
+      setSplitCodes([])
+      return
+    }
     try {
-      setSplitCodes(suggestAccessCodes(payers))
+      const res = suggestAccessCodes(payers, sessions)
+      if (Array.isArray(res)) {
+        setSplitCodes(res)
+      } else {
+        Promise.resolve(res).then((arr) => {
+          if (Array.isArray(arr)) setSplitCodes(arr)
+        })
+      }
     } catch {
       setSplitCodes([])
     }
-  }, [paying, payers])
+  }, [paying, payers, sessions])
 
   const tabs =
     paying === 'separate'

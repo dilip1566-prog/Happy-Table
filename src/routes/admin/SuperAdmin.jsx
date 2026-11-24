@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { USE_MOCK, listRestaurants } from '../../data'
+import { listRestaurants } from '../../data'
 import { useAdmin } from '../../admin/context'
 import { PRIMARY_DOMAIN, tenantUrl } from '../../tenant/resolve'
 import { Banner, Button, Spinner, Stat, inputClass } from '../../components/ui'
@@ -32,11 +32,23 @@ export default function SuperAdmin() {
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState(null)
 
+  const handleLoadError = (err) => {
+    if (err?.code === 'permission-denied' || String(err?.message || '').includes('permission')) {
+      setError(
+        new Error(
+          'Missing Firestore permissions. Please paste the contents of firestore.rules into Firebase Console > Firestore Database > Rules and click Publish.'
+        )
+      )
+    } else {
+      setError(err)
+    }
+  }
+
   const load = useCallback(async () => {
     try {
       setRestaurants(await listRestaurants())
     } catch (err) {
-      setError(err)
+      handleLoadError(err)
     }
   }, [])
 
@@ -44,7 +56,7 @@ export default function SuperAdmin() {
     let alive = true
     listRestaurants()
       .then((rows) => alive && setRestaurants(rows))
-      .catch((err) => alive && setError(err))
+      .catch((err) => alive && handleLoadError(err))
     return () => {
       alive = false // STRICT UNMOUNT
     }
@@ -208,18 +220,6 @@ export default function SuperAdmin() {
               />
             ))}
           </div>
-        )}
-
-        {USE_MOCK && (
-          <p className="mt-7 rounded-card border border-line bg-sunken p-4 text-[12px] leading-relaxed text-ink-faint">
-            Running on demo data. Restaurants created here are kept in this
-            browser so they survive a page load and can actually be opened,
-            but they exist nowhere else — and their tables, orders and
-            sessions still reset on reload. With Firebase connected, the same
-            form writes a <code>restaurants</code> document, its tables, its
-            permission matrix and its menu, and emails the owner a link to set
-            their own password.
-          </p>
         )}
       </main>
 
