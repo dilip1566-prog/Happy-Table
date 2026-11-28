@@ -183,7 +183,12 @@ function Hero({ setActivePreview }) {
 function StatsBar() {
   const stats = [
     { value: '0.0s', label: 'Hardware boot time', sub: 'Native web, runs on any device' },
-    { value: '38%', label: 'Faster table turn', sub: 'Instant ordering with zero floor delays' },
+    // '38% faster table turn' was here, and it was invented. There is no
+    // study and no customer it came from. A number a restaurant can check
+    // and find nothing behind is worse than no number at all - and the
+    // three either side of it are facts, which is what makes a made-up
+    // one in the middle so expensive.
+    { value: '30s', label: 'To add a new starter', sub: 'A first name and a four-digit PIN' },
     { value: '0%', label: 'Guest app downloads', sub: 'Direct camera QR to full menu' },
     { value: '£0', label: 'Hardware Capex', sub: 'No terminals, printers or proprietary locks' },
   ]
@@ -572,7 +577,11 @@ const SURFACES = [
     points: [
       'Instant access to the complete menu the second guests sit down',
       'Table codes generated per party or split individually for hassle-free bills',
-      'Statutory allergen & dietary flags highlighted before items are placed',
+      // Was: 'Statutory allergen & dietary flags highlighted before items
+      // are placed'. Same problem as the card below - the app shows what
+      // the restaurant typed, and calling that statutory claims a
+      // compliance role nobody here performs.
+      'Dietary marks from your own menu, plus a prompt to ask staff about allergies',
       'Kitchen order notes typed directly into the ticket in the guest’s own words',
       'Live elapsed countdown once the pass quotes an estimated ready time',
     ],
@@ -597,7 +606,11 @@ const SURFACES = [
       'High-contrast tickets legible from 2+ metres across stainless steel passes',
       'Elapsed timers keep line cooks aligned with order aging',
       'Instant 86 toggle greys out sold-out items across every phone instantly',
-      'Dietary alerts and table allergies bolded at the top of the ticket',
+      // Was: 'Dietary alerts and table allergies bolded at the top of the
+      // ticket'. Nothing detects an allergy. What happens is that whatever
+      // the guest typed is carried to the ticket unchanged, which is worth
+      // describing as exactly that.
+      'Whatever the guest typed in their own words, printed at the top of the ticket',
       'One-tap completion alerts waitstaff who is running the dish',
     ],
   },
@@ -665,16 +678,46 @@ function BentoFeatures() {
       highlight: '100% Web Standard',
       colSpan: 'lg:col-span-1',
     },
+    // ---------------------------------------------------------------------
+    // This card used to read "Dynamic Allergen Intelligence / Statutory
+    // Safety / Zero cross-contamination error".
+    //
+    // It is not coming back, and nor is anything like it. Three reasons,
+    // each enough on its own:
+    //
+    //   1. It was not true. Nothing here tracks cross-contamination. What
+    //      the app holds is whatever the restaurant typed into a
+    //      spreadsheet, and it has no way of knowing whether that is right
+    //      or current.
+    //
+    //   2. "Zero cross-contamination error" is a safety guarantee about
+    //      what happens in somebody else's kitchen - a place this software
+    //      cannot see and does not control. If a diner is ever harmed, that
+    //      sentence is the first thing a solicitor will put in front of a
+    //      judge, and no clause in any contract will take it back.
+    //
+    //   3. Claiming "Statutory Safety" asserts regulatory compliance, which
+    //      takes on a duty of care this platform has not earned and is not
+    //      insured for.
+    //
+    // Dietary PREFERENCES - vegetarian, vegan, spice - are fine to show and
+    // are what the app actually stores. Allergens are a different question
+    // with a different legal weight, and the guest-facing screens answer it
+    // the way the FSA expects: by telling people to ask a member of staff.
+    // ---------------------------------------------------------------------
     {
-      title: 'Dynamic Allergen Intelligence',
-      tag: 'Statutory Safety',
-      desc: 'Separate nut tracking, vegan, vegetarian, halal, and spice grading directly connected to line cook tickets.',
-      highlight: 'Zero cross-contamination error',
+      title: 'Dietary marks on every dish',
+      tag: 'Guest Experience',
+      desc: 'Vegetarian, vegan and spice marks from your own menu, shown on the guest’s phone and carried through to the kitchen ticket. Guests are always told to speak to staff about allergies.',
+      highlight: 'Your menu, your words',
       colSpan: 'lg:col-span-1',
     },
     {
       title: 'Granular Role-Based Permissions',
-      tag: '20+ Security Scopes',
+      // Fifteen, counted in src/auth/permissions.js. Rounding up to a
+      // bigger number is the same habit as the allergen card, in a place
+      // where it costs nothing to be exact.
+      tag: '15 permissions',
       desc: 'Custom-tailor access for owners, head chefs, shift leads, and junior servers. Keep sensitive takings private.',
       highlight: 'Role Precision',
       colSpan: 'lg:col-span-2',
