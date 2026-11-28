@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { createRestaurant } from '../../data'
+import { createRestaurant, recordMenuDeclaration } from '../../data'
 import { PRIMARY_DOMAIN } from '../../tenant/resolve'
 import { slugify, slugProblem } from '../../lib/slug'
 import { isValidEmail } from '../../lib/validate'
@@ -8,6 +8,11 @@ import { STARTER_CATEGORIES, STARTER_MENU } from '../../lib/starterMenu'
 import { usableRows } from '../../lib/menuImport'
 import { Banner, Button, Field, Sheet, inputClass } from '../../components/ui'
 import { MenuPaste, useMenuPaste } from './MenuPaste'
+import {
+  BLANK_DECLARATION,
+  MenuDeclaration,
+  declarationProblem,
+} from '../../components/MenuDeclaration'
 
 /**
  * Create a restaurant.
@@ -43,6 +48,7 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
   // offers the starter template's as somewhere to put dishes that arrive
   // without one.
   const paste = useMenuPaste({ categories: STARTER_CATEGORIES })
+  const [declaration, setDeclaration] = useState(BLANK_DECLARATION)
   const rows = paste.rows
 
   // Typed subdomain wins; otherwise it follows the name, so the common case
@@ -72,8 +78,16 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
       const problem = passwordProblem(form.ownerPassword)
       if (problem) return problem
     }
-    if ((menuMode === 'paste' || menuMode === 'excel') && !usableRows(rows).length) {
-      return 'Upload an Excel file or paste at least one dish, or choose another menu option.'
+    if (menuMode === 'paste' || menuMode === 'excel') {
+      if (!usableRows(rows).length) {
+        return 'Upload an Excel file or paste at least one dish, or choose another menu option.'
+      }
+      // Only for a menu that came from the restaurant. The starter menu is
+      // ours and there is nobody there to have checked it; asking them to
+      // vouch for dishes they have never seen would make the record worth
+      // less, not more.
+      const undeclared = declarationProblem(declaration)
+      if (undeclared) return undeclared
     }
     return null
   })()
@@ -103,6 +117,25 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
         categories,
         initialMenu,
       })
+
+      // After the restaurant exists, because the record lives underneath it.
+      // Non-fatal on purpose, and the opposite of the choice made for an
+      // import into a live restaurant: there the menu is about to appear in
+      // front of guests, so no record means no import. Here the restaurant
+      // has just been created and is not serving anybody yet, and throwing
+      // away a whole provisioning run over the audit write would cost more
+      // than it protects. It is reported rather than swallowed.
+      if (menuMode === 'paste' || menuMode === 'excel') {
+        try {
+          await recordMenuDeclaration(created.id ?? slug, {
+            name: declaration.name,
+            itemCount: usableRows(rows).length,
+            source: 'operator-provisioning',
+          })
+        } catch (declarationError) {
+          console.warn('menu declaration not recorded:', declarationError)
+        }
+      }
 
       onCreated(created)
     } catch (err) {
@@ -290,11 +323,21 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
           />
 
           {(menuMode === 'excel' || menuMode === 'paste') && (
-            <MenuPaste
-              paste={paste}
-              categories={STARTER_CATEGORIES}
-              initialInputMode={menuMode === 'excel' ? 'upload' : 'paste'}
-            />
+            <>
+              <MenuPaste
+                paste={paste}
+                categories={STARTER_CATEGORIES}
+                initialInputMode={menuMode === 'excel' ? 'upload' : 'paste'}
+              />
+
+              {usableRows(rows).length > 0 && (
+                <MenuDeclaration
+                  value={declaration}
+                  onChange={setDeclaration}
+                  itemCount={usableRows(rows).length}
+                />
+              )}
+            </>
           )}
         </section>
 

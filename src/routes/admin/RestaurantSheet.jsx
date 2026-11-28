@@ -3,6 +3,7 @@ import {
   addMenuItemToRestaurant,
   addStaff,
   bulkAddMenuItems,
+  recordMenuDeclaration,
   deleteMenuItemFromRestaurant,
   fetchRestaurantMenu,
   fetchRestaurantStaff,
@@ -27,6 +28,11 @@ import {
 import { PasswordField } from '../../components/PasswordField'
 import { CopyableLink } from '../../components/CopyableLink'
 import { MenuPaste, useMenuPaste } from './MenuPaste'
+import {
+  BLANK_DECLARATION,
+  MenuDeclaration,
+  declarationProblem,
+} from '../../components/MenuDeclaration'
 
 const STATUSES = [
   { id: 'active', label: 'Active' },
@@ -476,10 +482,23 @@ function BulkImporter({ restaurant, onDone }) {
   const paste = useMenuPaste({ categories: restaurant.categories ?? [] })
   const good = usableRows(paste.rows)
 
+  const [declaration, setDeclaration] = useState(BLANK_DECLARATION)
+  const notDeclared = declarationProblem(declaration)
+
   const commit = async () => {
     setBusy(true)
     setError(null)
     try {
+      // Written first, and allowed to fail the whole import. A menu that is
+      // live with no record of who checked it is the exact situation this
+      // exists to prevent, so it cannot be the step that gets skipped when
+      // something goes wrong halfway.
+      await recordMenuDeclaration(restaurant.id, {
+        name: declaration.name,
+        itemCount: good.length,
+        source: 'operator-import',
+      })
+
       const { added } = await bulkAddMenuItems(
         restaurant.id,
         good.map((row) => ({
@@ -494,6 +513,7 @@ function BulkImporter({ restaurant, onDone }) {
         }))
       )
       paste.setText('')
+      setDeclaration(BLANK_DECLARATION)
       onDone(added)
     } catch (err) {
       setError(err)
@@ -506,17 +526,32 @@ function BulkImporter({ restaurant, onDone }) {
     <div className="space-y-3 rounded-card border border-line bg-sunken p-4">
       <MenuPaste paste={paste} categories={restaurant.categories ?? []} />
 
+      {/* Only once there is something to declare. Asking before anything has
+          been parsed is asking somebody to confirm an empty sheet. */}
+      {good.length > 0 && (
+        <MenuDeclaration
+          value={declaration}
+          onChange={setDeclaration}
+          itemCount={good.length}
+        />
+      )}
+
       <Banner tone="bad" onDismiss={() => setError(null)}>
         {error}
       </Banner>
 
-      <Button full disabled={busy || !good.length} onClick={commit}>
+      <Button full disabled={busy || !good.length || Boolean(notDeclared)} onClick={commit}>
         {busy
           ? 'Adding…'
           : good.length
             ? `Commit ${good.length} ${good.length === 1 ? 'dish' : 'dishes'} to the menu`
             : 'Nothing to commit yet'}
       </Button>
+
+      {/* The reason under the button rather than a dead control. */}
+      {good.length > 0 && notDeclared && !busy && (
+        <p className="text-center text-[12px] text-ink-faint">{notDeclared}</p>
+      )}
     </div>
   )
 }

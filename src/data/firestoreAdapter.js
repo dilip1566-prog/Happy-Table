@@ -1768,6 +1768,47 @@ export async function addMenuItemToRestaurant(restaurantId, dish) {
  * and so a bad row part-way down fails before anything is written instead of
  * leaving half a menu committed.
  */
+/**
+ * Record that a named person at the restaurant checked a menu.
+ *
+ * Write-once, by the rules: there is no update and no delete, because an
+ * audit trail that can be tidied up afterwards is not an audit trail. If a
+ * declaration is wrong, the fix is another declaration, and both stay.
+ *
+ * Deliberately a subcollection rather than a field on the restaurant. Every
+ * menu change wants its own record - the one that matters is whichever was
+ * current on the night somebody was harmed, and a single overwritten field
+ * cannot answer that.
+ *
+ * Never shown to guests, and nothing in it is an allergen check. It records
+ * who stood behind the information, not that the information is safe.
+ */
+export async function recordMenuDeclaration(
+  restaurantId,
+  { name, itemCount = 0, source = 'import', declaredBy = null } = {}
+) {
+  if (!db) throw new Error('Firebase is not configured.')
+
+  const person = String(name ?? '').trim()
+  if (person.length < 2) throw new Error('Enter the name of the person who checked it.')
+
+  const rid = restaurantId || requireTenant()
+
+  await addDoc(collection(rootOf(rid), 'menuDeclarations'), {
+    // Who at the restaurant checked the sheet.
+    confirmedBy: person,
+    // Who was at the keyboard. Often the operator rather than the
+    // restaurant, and the difference is the whole point of recording both.
+    recordedBy: declaredBy ?? auth?.currentUser?.email ?? null,
+    recordedByUid: auth?.currentUser?.uid ?? null,
+    itemCount: Number(itemCount) || 0,
+    source,
+    // The server's clock, not the browser's: a timestamp a client could set
+    // is a timestamp a client could backdate.
+    created_at: serverTimestamp(),
+  })
+}
+
 export async function bulkAddMenuItems(restaurantId, dishes = []) {
   if (!db) throw new Error('Firebase is not configured.')
   if (!dishes.length) return { added: 0 }

@@ -232,6 +232,26 @@ service cloud.firestore {
           );
       }
 
+      // --- menuDeclarations: who checked the menu, and when -------------------
+      //
+      // A menu carries allergen-adjacent information. If a diner is ever
+      // harmed, the question is who put that information on the screen and
+      // on what basis, and these documents are the answer.
+      //
+      // Write-once. There is no update and no delete anywhere in this block,
+      // for anybody, including a platform admin: an audit trail that can be
+      // tidied up afterwards is not an audit trail, and the one occasion it
+      // would be edited is the one occasion it matters. A wrong declaration
+      // is corrected by making another, and both remain.
+      //
+      // Not readable by guests. It names a member of the restaurant's staff
+      // and is nobody else's business.
+      match /menuDeclarations/{declarationId} {
+        allow read: if isStaff(rid) || isPlatformAdmin();
+        allow create: if isManagerUp(rid) || isPlatformAdmin();
+        allow update, delete: if false;
+      }
+
       // --- logins: a username, and the account behind it ---------------------
       //
       // A waiter signs in with "rishi" and four digits, because a restaurant

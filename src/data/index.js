@@ -41,6 +41,12 @@ export const updateRestaurant = backend.updateRestaurant
 export const assignRestaurantOwner = backend.assignRestaurantOwner ?? null
 export const fetchRestaurantMenu = backend.fetchRestaurantMenu
 export const addMenuItemToRestaurant = backend.addMenuItemToRestaurant
+/**
+ * Who at a restaurant checked a menu, and when. Write-once; see
+ * recordMenuDeclaration in firestoreAdapter for why it is kept at all.
+ */
+export const recordMenuDeclaration = backend.recordMenuDeclaration ?? (async () => {})
+
 export const bulkAddMenuItems = backend.bulkAddMenuItems
 export const deleteMenuItemFromRestaurant = backend.deleteMenuItemFromRestaurant
 export const fetchRestaurantStaff = backend.fetchRestaurantStaff ?? (async () => [])

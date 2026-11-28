@@ -1596,3 +1596,15 @@ export async function deleteMenuItemFromRestaurant(restaurantId, dishId) {
 
   emitFor(restaurantId, 'menu')
 }
+
+
+/**
+ * Demo stand-in for the menu declaration. Keeps the shape and the refusal so
+ * the screens behave the same; there is nowhere durable to put it here.
+ */
+export async function recordMenuDeclaration(restaurantId, { name } = {}) {
+  await wait(120)
+  const person = String(name ?? '').trim()
+  if (person.length < 2) throw new Error('Enter the name of the person who checked it.')
+  return { confirmedBy: person, created_at: new Date() }
+}
