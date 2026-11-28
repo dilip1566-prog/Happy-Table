@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useRestaurant } from '../../tenant/context'
 import { useTables } from '../../hooks/useTables'
 import { useAuth } from '../../auth/context'
@@ -11,21 +11,38 @@ import { roleLabel } from '../../auth/permissions'
  * signed in here sees only Floor — and the owner can change that from the
  * People screen without anyone touching this file.
  */
+/**
+ * Paths relative to whichever address this area was entered at.
+ *
+ * These screens answer at both /owner and /manager (see App.jsx). A tab that
+ * hard-coded /manager would walk an owner out of /owner on their first click
+ * and put the word back in front of them, which is the whole thing this was
+ * meant to fix.
+ */
 const TABS = [
-  { to: '/manager', end: true, label: 'Floor', permission: 'floor.view' },
-  { to: '/manager/menu', end: false, label: 'Menu', permission: 'menu.view' },
-  { to: '/manager/billing', end: false, label: 'Billing', permission: 'billing.view' },
-  { to: '/manager/sales', end: false, label: 'Sales', permission: 'reports.sales' },
-  { to: '/manager/people', end: false, label: 'People', permission: 'staff.manage' },
+  { path: '', end: true, label: 'Floor', permission: 'floor.view' },
+  { path: '/menu', end: false, label: 'Menu', permission: 'menu.view' },
+  { path: '/billing', end: false, label: 'Billing', permission: 'billing.view' },
+  { path: '/sales', end: false, label: 'Sales', permission: 'reports.sales' },
+  // anyOf, not permission: a manager who may only issue PINs still needs
+  // the tab, and sees a cut-down version of the screen behind it.
+  { path: '/people', end: false, label: 'People', anyOf: ['staff.manage', 'staff.pin'] },
 ]
 
 export default function ManagerLayout() {
   const restaurant = useRestaurant()
   const { pending } = useTables()
-  const { user, signOut, can } = useAuth()
+  const { user, signOut, can, canAny } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
 
-  const visibleTabs = TABS.filter((tab) => can(tab.permission))
+  // Stay where they came in. Read from the address rather than the role, so
+  // an owner who followed a manager's link keeps that link's address.
+  const base = location.pathname.startsWith('/owner') ? '/owner' : '/manager'
+
+  const visibleTabs = TABS.filter((tab) =>
+    tab.anyOf ? canAny(...tab.anyOf) : can(tab.permission)
+  ).map((tab) => ({ ...tab, to: base + tab.path }))
 
   const handleSignOut = () => {
     signOut()

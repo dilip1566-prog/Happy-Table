@@ -56,56 +56,73 @@ export default function App() {
           <Route path="/customer" element={<CustomerView />} />
           <Route path="/customer/:tableId" element={<CustomerView />} />
 
-          {/* Staff. */}
-          <Route
-            path="/manager"
-            element={
-              <Require anyOf={['floor.view', 'menu.view', 'billing.view']}>
-                <ManagerLayout />
-              </Require>
-            }
-          >
+          {/* Staff.
+              ---------------------------------------------------------------
+              The same screens are served at two addresses: /owner and
+              /manager. Not a redirect and not a duplicate of the screens -
+              one subtree, mounted twice, so there is nothing to keep in step.
+
+              Why bother: an owner signing in used to land on a web address
+              that said "manager", and read it as having been given the wrong
+              account. The role was correct and the address was the name of
+              the area, but nobody should have to be told that. An owner now
+              lands on /owner, everybody else on /manager, and either address
+              works for either of them so an old bookmark never breaks. */}
+          {['/owner', '/manager'].map((base) => (
             <Route
-              index
+              key={base}
+              path={base}
               element={
-                <Require permission="floor.view">
-                  <ManagerDashboard />
+                <Require anyOf={['floor.view', 'menu.view', 'billing.view']}>
+                  <ManagerLayout />
                 </Require>
               }
-            />
-            <Route
-              path="menu"
-              element={
-                <Require permission="menu.view">
-                  <ManagerMenu />
-                </Require>
-              }
-            />
-            <Route
-              path="billing"
-              element={
-                <Require permission="billing.view">
-                  <ManagerBilling />
-                </Require>
-              }
-            />
-            <Route
-              path="sales"
-              element={
-                <Require permission="reports.sales">
-                  <ManagerSales />
-                </Require>
-              }
-            />
-            <Route
-              path="people"
-              element={
-                <Require permission="staff.manage">
-                  <ManagerStaff />
-                </Require>
-              }
-            />
-          </Route>
+            >
+              <Route
+                index
+                element={
+                  <Require permission="floor.view">
+                    <ManagerDashboard />
+                  </Require>
+                }
+              />
+              <Route
+                path="menu"
+                element={
+                  <Require permission="menu.view">
+                    <ManagerMenu />
+                  </Require>
+                }
+              />
+              <Route
+                path="billing"
+                element={
+                  <Require permission="billing.view">
+                    <ManagerBilling />
+                  </Require>
+                }
+              />
+              <Route
+                path="sales"
+                element={
+                  <Require permission="reports.sales">
+                    <ManagerSales />
+                  </Require>
+                }
+              />
+              {/* Two ways in, because the screen does two jobs. A manager with
+                  staff.pin reaches it to sign a new waiter in and sees only
+                  that half; the access matrix needs staff.manage. */}
+              <Route
+                path="people"
+                element={
+                  <Require anyOf={['staff.manage', 'staff.pin']}>
+                    <ManagerStaff />
+                  </Require>
+                }
+              />
+            </Route>
+          ))}
 
           <Route
             path="/kitchen"

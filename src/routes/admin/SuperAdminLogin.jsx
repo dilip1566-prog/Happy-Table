@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAdmin } from '../../admin/context'
 import { isValidEmail } from '../../lib/validate'
 import { Banner, Button, Field, inputClass } from '../../components/ui'
+import { PasswordField } from '../../components/PasswordField'
 
 /**
  * Sign in to the operator console.
@@ -30,6 +31,12 @@ export default function SuperAdminLogin() {
   }, [admin, from, navigate])
 
   const emailLooksWrong = touched && form.email.length > 0 && !isValidEmail(form.email)
+
+  // Carry a whole address across, never a half-typed one: a fragment sitting
+  // in the box on the next screen is worse than an empty box.
+  const resetHref = isValidEmail(form.email)
+    ? `/reset?email=${encodeURIComponent(form.email.trim())}`
+    : '/reset'
 
   const set = (field) => (event) => {
     setError(null)
@@ -90,16 +97,27 @@ export default function SuperAdminLogin() {
           </Field>
 
           <Field label="Password">
-            <input
-              type="password"
+            <PasswordField
               autoComplete="current-password"
               required
               value={form.password}
               onChange={set('password')}
               placeholder="••••••••"
-              className={inputClass}
             />
           </Field>
+
+          {/* Quiet and small, but always there. It carries whatever address
+              is already typed, so reaching it costs one tap and no retyping.
+              Without it the only person who can run the platform has no way
+              back in at all — there is no colleague to ask. */}
+          <div className="flex justify-end">
+            <Link
+              to={resetHref}
+              className="text-[12px] text-ink-faint underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
+            >
+              Forgot your password?
+            </Link>
+          </div>
 
           <Button type="submit" full size="lg" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
@@ -110,6 +128,21 @@ export default function SuperAdminLogin() {
           <Banner tone="bad" onDismiss={() => setError(null)}>
             {error}
           </Banner>
+
+          {/* A rejected sign-in is the moment the link is actually wanted,
+              and the moment it is furthest from the eye.
+
+              But not for every rejection. Someone told their account is not
+              the operator has the right password for the wrong door, and
+              offering them a reset sends them round a loop that cannot end.
+              They need their restaurant's address, so that is what they get. */}
+          {error && error.kind !== 'not-admin' && (
+            <Link to={resetHref}>
+              <Button variant="secondary" full size="sm" className="mt-2">
+                Send me a reset link &rarr;
+              </Button>
+            </Link>
+          )}
         </div>
 
         {/* The wrong-door case, answered before they try their password. */}

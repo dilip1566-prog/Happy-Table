@@ -12,6 +12,7 @@ import {
 import { roleLabel } from '../../auth/permissions'
 import { publicTenantUrl, tenantUrl } from '../../tenant/resolve'
 import { formatMoney } from '../../lib/format'
+import { signInHandle } from '../../lib/staffLogin'
 import { slugifyCategory, usableRows } from '../../lib/menuImport'
 import {
   Banner,
@@ -23,6 +24,7 @@ import {
   Spinner,
   inputClass,
 } from '../../components/ui'
+import { PasswordField } from '../../components/PasswordField'
 import { CopyableLink } from '../../components/CopyableLink'
 import { MenuPaste, useMenuPaste } from './MenuPaste'
 
@@ -825,13 +827,11 @@ function StaffManager({ restaurant, onChanged }) {
             </Field>
 
             <Field label="Password" hint="At least 8 characters">
-              <input
+              <PasswordField
                 required
-                type="password"
                 value={form.password}
                 onChange={set('password')}
                 placeholder="••••••••"
-                className={inputClass}
               />
             </Field>
           </div>
@@ -870,17 +870,25 @@ function StaffManager({ restaurant, onChanged }) {
                     {roleLabel(person.role)}
                   </span>
                 </p>
-                <p className="text-[12.5px] text-ink-faint">{person.email}</p>
+                {/* An address, or the username behind an account that has
+                    none. Reading `email` directly left the line blank for a
+                    waiter who signs in with a name and a PIN. */}
+                <p className="text-[12.5px] text-ink-faint">{signInHandle(person)}</p>
               </div>
               <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  disabled={resetting === person.id}
-                  onClick={() => triggerReset(person)}
-                >
-                  {resetting === person.id ? 'Sending…' : 'Send reset link'}
-                </Button>
+                {/* Nothing to email, so nothing to offer. A PIN is reset from
+                    the restaurant's own People screen, by somebody who is
+                    standing next to the person who needs it. */}
+                {person.email && (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    disabled={resetting === person.id}
+                    onClick={() => triggerReset(person)}
+                  >
+                    {resetting === person.id ? 'Sending…' : 'Send reset link'}
+                  </Button>
+                )}
                 <span className="rounded-pill bg-state-ready-bg px-2.5 py-0.5 text-[11px] font-semibold text-state-ready">
                   Active
                 </span>

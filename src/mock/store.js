@@ -18,6 +18,13 @@ import { getActiveTenant } from '../tenant/current'
 import { tenantUrl } from '../tenant/resolve'
 import { isValidEmail, normaliseEmail } from '../lib/validate'
 import { passwordProblem } from '../lib/passwords'
+import {
+  looksLikeEmail,
+  normaliseUsername,
+  pinProblem,
+  usernameProblem,
+} from '../lib/staffLogin'
+import { nameMatches } from '../lib/guestName'
 import { slugProblem } from '../lib/slug'
 
 const LATENCY_MS = 180
@@ -460,7 +467,7 @@ export function suggestAccessCodes(count) {
 }
 
 /** Resolve a code a guest has typed in. */
-export async function findSessionByCode(code) {
+export async function findSessionByCode(code, name) {
   await wait(160)
   const wanted = String(code ?? '').trim()
 
@@ -476,6 +483,13 @@ export async function findSessionByCode(code) {
     return false
   })
   if (!session) return null
+
+  if (session.party_name && !nameMatches(name, session.party_name)) {
+    // Not "no such code": a guest is far likelier to have spelled it
+    // differently from the waiter than to be trying it on. Carries nothing
+    // identifying, so the party name is never readable without knowing it.
+    return { table_number: null, nameMismatch: true }
+  }
 
   return {
     session_id: session.session_id,
@@ -849,14 +863,33 @@ export function resetAll() {
  * that an address exists but the password is wrong tells them which
  * addresses to keep guessing at.
  */
-export async function signInWithEmail(email, password) {
+export async function signInWithEmail(identifier, secret) {
   await wait(220)
-  const wanted = normaliseEmail(email)
+  const typed = String(identifier ?? '').trim()
+  const given = String(secret ?? '')
+
+  // One box, two kinds of account. An @ is the whole of how it decides, the
+  // same rule the live backend uses.
+  if (!looksLikeEmail(typed)) {
+    const handle = normaliseUsername(typed)
+    if (!handle) throw new Error('Enter your username.')
+    if (!given) throw new Error('Enter your PIN.')
+
+    const refused = 'Username or PIN not recognised.'
+    const person = S().staff.find(
+      (u) => normaliseUsername(u.username) === handle && u.password === given && u.active
+    )
+    if (!person) throw new Error(refused)
+    const { password: _hidden, ...found } = person
+    return found
+  }
+
+  const wanted = normaliseEmail(typed)
   if (!isValidEmail(wanted)) throw new Error('Enter a valid email address.')
-  if (!String(password ?? '')) throw new Error('Enter your password.')
+  if (!given) throw new Error('Enter your password.')
 
   const person = S().staff.find(
-    (u) => normaliseEmail(u.email) === wanted && u.password === password && u.active
+    (u) => normaliseEmail(u.email) === wanted && u.password === given && u.active
   )
   if (!person) throw new Error('Email or password not recognised.')
   const { password: _omit, ...safe } = person
@@ -874,10 +907,40 @@ export async function signInWithEmail(email, password) {
  *
  * Returns the invite when there is one, so the caller can pass it on.
  */
-export async function addStaff({ name, role, email, password }) {
+export async function addStaff({ name, role, email, username, pin, password }) {
   await wait()
   const trimmed = String(name || '').trim()
   if (!trimmed) throw new Error('Name is required.')
+
+  // A username is the instruction to make this a username-and-PIN account.
+  if (String(username ?? '').trim()) {
+    const handle = normaliseUsername(username)
+    const nameIssue = usernameProblem(handle)
+    if (nameIssue) throw new Error(nameIssue)
+
+    const digits = String(pin ?? '').trim()
+    const pinIssue = pinProblem(digits)
+    if (pinIssue) throw new Error(pinIssue)
+
+    if (S().staff.some((u) => normaliseUsername(u.username) === handle)) {
+      throw new Error(
+        'That username is already in use here. Try adding a number or a surname initial.'
+      )
+    }
+
+    const hired = {
+      id: `u_${Date.now().toString(36)}`,
+      name: trimmed,
+      role: role || 'waiter',
+      email: null,
+      username: handle,
+      password: digits,
+      active: true,
+    }
+    S().staff.push(hired)
+    emit('staff')
+    return { id: hired.id, invite: null, username: handle }
+  }
 
   const address = normaliseEmail(email)
   if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
@@ -966,6 +1029,35 @@ export async function updateStaff(id, changes) {
   Object.assign(person, changes)
   emit('staff')
   return { ...person }
+}
+
+/**
+ * A new PIN for somebody who signs in with a username.
+ *
+ * Trivial here, because there is no Firebase Auth to work around. The live
+ * backend has to issue an entirely new account to do the same thing - see
+ * resetStaffPin in firestoreAdapter, which explains why.
+ */
+export async function resetStaffPin(staffId, pin) {
+  await wait(140)
+  const digits = String(pin ?? '').trim()
+
+  const pinIssue = pinProblem(digits)
+  if (pinIssue) throw new Error(pinIssue)
+
+  const person = S().staff.find((u) => u.id === staffId)
+  if (!person) throw new Error('That person no longer exists.')
+  if (!person.username) {
+    throw new Error(
+      'They sign in with an email address, so only they can change their own ' +
+        'password. Send them a set-password link instead.'
+    )
+  }
+
+  person.password = digits
+  person.mustSetPassword = false
+  emit('staff')
+  return { id: person.id, username: person.username }
 }
 
 export async function removeStaff(id) {

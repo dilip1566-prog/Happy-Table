@@ -3,6 +3,7 @@ import {
   addStaff,
   removeStaff,
   resetRolePermissions,
+  resetStaffPin,
   sendPasswordReset,
   setRolePermission,
   subscribe,
@@ -26,8 +27,16 @@ import {
   Switch,
   inputClass,
 } from '../../components/ui'
+import { PasswordField } from '../../components/PasswordField'
 import { CopyableLink } from '../../components/CopyableLink'
 import { PASSWORD_MIN } from '../../lib/passwords'
+import {
+  PIN_LENGTH,
+  pinProblem,
+  signInHandle,
+  slugifyUsername,
+  usernameProblem,
+} from '../../lib/staffLogin'
 
 /**
  * Owner-only: who works here, and what each role may do.
@@ -40,12 +49,13 @@ import { PASSWORD_MIN } from '../../lib/passwords'
  * undo a mistake, including a mistake made on this screen.
  */
 export default function ManagerStaff() {
-  const { user } = useAuth()
+  const { user, can } = useAuth()
   const [staff, setStaff] = useState([])
   const [access, setAccess] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(null)
+  const [notice, setNotice] = useState(null)
 
   useEffect(() => {
     const offStaff = subscribe('staff', (rows) => {
@@ -75,15 +85,39 @@ export default function ManagerStaff() {
 
   return (
     <div className="space-y-9">
-      {error && (
-        <Banner tone="bad" onDismiss={() => setError(null)}>
-          {error}
-        </Banner>
+      {/* Sticky, because this screen is taller than a laptop and the thing
+          that fails - saving a card at the bottom - puts its explanation at
+          the top, where nobody is looking. An error nobody can see reads as
+          a button that does nothing. */}
+      {(error || notice) && (
+        <div className="sticky top-[70px] z-30 space-y-2">
+          {error && (
+            <Banner tone="bad" onDismiss={() => setError(null)}>
+              {error}
+            </Banner>
+          )}
+          {notice && (
+            <Banner tone="good" onDismiss={() => setNotice(null)}>
+              {notice}
+            </Banner>
+          )}
+        </div>
       )}
 
-      <AccessMatrix access={access} busy={busy} onToggle={toggle} onError={setError} />
+      {/* Who may do what is the owner's business. A manager who is only here
+          to get a new starter signed in does not see this half at all, which
+          is the difference between staff.pin and staff.manage. */}
+      {can('staff.manage') && (
+        <AccessMatrix access={access} busy={busy} onToggle={toggle} onError={setError} />
+      )}
 
-      <People staff={staff} currentUserId={user?.id} onError={setError} />
+      <People
+        staff={staff}
+        currentUserId={user?.id}
+        fullAccess={can('staff.manage')}
+        onError={setError}
+        onNotice={setNotice}
+      />
     </div>
   )
 }
@@ -269,7 +303,17 @@ function StackedMatrix({ access, busy, onToggle }) {
 // People
 // ---------------------------------------------------------------------------
 
-const BLANK = { name: '', role: 'waiter', email: '', password: '' }
+const BLANK = { name: '', role: 'waiter', email: '', password: '', username: '', pin: '' }
+
+/**
+ * How a role signs in, unless whoever is filling the form says otherwise.
+ *
+ * Managers get an email address because they are few, they are permanent, and
+ * they need to be able to recover their own account without asking anybody.
+ * Everyone else gets a username and a PIN, because a restaurant with twenty
+ * waiters does not have twenty work email addresses and never will.
+ */
+const DEFAULT_MODE = (role) => (role === 'manager' ? 'invite' : 'username')
 
 /**
  * Hiring, in the order it actually happens.
@@ -285,17 +329,52 @@ const BLANK = { name: '', role: 'waiter', email: '', password: '' }
  * with no phone signal is a real Tuesday, and refusing to help them is not
  * better security. It is the second option rather than the only one.
  */
-function People({ staff, currentUserId, onError }) {
+function People({ staff, currentUserId, fullAccess, onError, onNotice }) {
   const [form, setForm] = useState(BLANK)
-  const [mode, setMode] = useState('invite') // 'invite' | 'password'
+  // 'username' = a name and a PIN. 'invite' / 'password' = an email address,
+  // either chosen by them or set here.
+  const [mode, setMode] = useState(DEFAULT_MODE(BLANK.role))
   const [saving, setSaving] = useState(false)
   const [added, setAdded] = useState(null)
+  // Once the username has been edited by hand, stop rewriting it from the
+  // name. Two Rishis means the second one is rishik, and that must survive
+  // the next keystroke in the name box.
+  const [handleEdited, setHandleEdited] = useState(false)
+
+  // Only the owner may hire a manager. A shift manager with staff.pin is here
+  // to get a waiter working, and the security rules refuse anything else
+  // whatever this list says.
+  const roleOptions = ROLES.filter(
+    (r) => r.id !== 'owner' && (fullAccess || r.id === 'waiter' || r.id === 'kitchen')
+  )
 
   const reset = () => {
     setForm(BLANK)
-    setMode('invite')
+    setMode(DEFAULT_MODE(BLANK.role))
+    setHandleEdited(false)
     setAdded(null)
   }
+
+  /** Typing a name fills the username in, until somebody edits it. */
+  const setName = (value) => {
+    setForm((f) => ({
+      ...f,
+      name: value,
+      username: handleEdited ? f.username : slugifyUsername(value),
+    }))
+  }
+
+  const setRole = (value) => {
+    setForm((f) => ({ ...f, role: value }))
+    // Changing the role moves the default, but never overrules a deliberate
+    // choice already made below it.
+    setMode((current) =>
+      current === DEFAULT_MODE(form.role) ? DEFAULT_MODE(value) : current
+    )
+  }
+
+  const handleIssue = mode === 'username' && form.username ? usernameProblem(form.username) : null
+  const pinIssue = mode === 'username' && form.pin ? pinProblem(form.pin) : null
 
   const submit = async (event) => {
     event.preventDefault()
@@ -304,12 +383,35 @@ function People({ staff, currentUserId, onError }) {
       // An empty password is the instruction to invite. Sending the box's
       // contents when it is hidden would create an account with whatever was
       // typed before the owner switched modes.
-      const result = await addStaff({
-        ...form,
-        password: mode === 'password' ? form.password : '',
+      // Send only the fields this door uses. Passing the whole form would
+      // carry an email address typed before the owner switched to a username
+      // straight into the account, and vice versa.
+      const result = await addStaff(
+        mode === 'username'
+          ? {
+              name: form.name,
+              role: form.role,
+              username: form.username,
+              pin: form.pin,
+            }
+          : {
+              name: form.name,
+              role: form.role,
+              email: form.email,
+              password: mode === 'password' ? form.password : '',
+            }
+      )
+
+      setAdded({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        username: result?.username ?? '',
+        pin: mode === 'username' ? form.pin.trim() : '',
+        mode,
+        result,
       })
-      setAdded({ name: form.name.trim(), email: form.email.trim(), mode, result })
       setForm(BLANK)
+      setHandleEdited(false)
     } catch (err) {
       onError(err)
     } finally {
@@ -320,7 +422,7 @@ function People({ staff, currentUserId, onError }) {
   return (
     <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,340px)_1fr]">
       <div>
-        <SectionTitle hint="They sign in with this email address">
+        <SectionTitle hint="A manager signs in with email. Everyone else, a name and a PIN.">
           Add someone
         </SectionTitle>
 
@@ -333,7 +435,7 @@ function People({ staff, currentUserId, onError }) {
                 <input
                   required
                   value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                  onChange={(e) => setName(e.target.value)}
                   placeholder="Priya"
                   className={inputClass}
                 />
@@ -342,62 +444,118 @@ function People({ staff, currentUserId, onError }) {
               <Field label="Role">
                 <select
                   value={form.role}
-                  onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
+                  onChange={(e) => setRole(e.target.value)}
                   className={inputClass}
                 >
-                  {ROLES.filter((r) => r.id !== 'owner').map((r) => (
+                  {roleOptions.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.label} — {r.blurb}
+                      {r.label} &mdash; {r.blurb}
                     </option>
                   ))}
                 </select>
               </Field>
 
-              <Field label="Email" hint="Must be a working address — it is their sign-in">
-                <input
-                  required
-                  type="email"
-                  inputMode="email"
-                  autoCapitalize="none"
-                  spellCheck="false"
-                  value={form.email}
-                  onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                  placeholder="priya@restaurant.co.uk"
-                  className={inputClass}
-                />
-              </Field>
-
               <fieldset className="space-y-2">
                 <legend className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-faint">
-                  Their password
+                  How they sign in
                 </legend>
 
                 <Choice
+                  checked={mode === 'username'}
+                  onChange={() => setMode('username')}
+                  title="A name and a PIN"
+                  blurb="No email address needed. Four digits, like a card PIN."
+                  recommended={form.role !== 'manager'}
+                />
+                <Choice
                   checked={mode === 'invite'}
                   onChange={() => setMode('invite')}
-                  title="They set their own"
+                  title="Email, they set their own password"
                   blurb="Sends a link to choose a password. Nobody else ever knows it."
-                  recommended
+                  recommended={form.role === 'manager'}
                 />
                 <Choice
                   checked={mode === 'password'}
                   onChange={() => setMode('password')}
-                  title="I'll set a temporary one"
+                  title="Email, I'll set a temporary password"
                   blurb="For someone standing here with no phone. Ask them to change it."
                 />
               </fieldset>
 
-              {mode === 'password' && (
-                <Field label="Temporary password" hint={`At least ${PASSWORD_MIN} characters`}>
+              {mode === 'username' ? (
+                <>
+                  <Field
+                    label="Username"
+                    hint={handleIssue ?? 'Their first name is usually enough'}
+                  >
+                    <input
+                      required
+                      autoCapitalize="none"
+                      spellCheck="false"
+                      value={form.username}
+                      onChange={(e) => {
+                        setHandleEdited(true)
+                        setForm((f) => ({ ...f, username: e.target.value.toLowerCase() }))
+                      }}
+                      aria-invalid={Boolean(handleIssue) || undefined}
+                      placeholder="priya"
+                      className={`${inputClass} ${handleIssue ? 'border-state-late' : ''}`}
+                    />
+                  </Field>
+
+                  <Field
+                    label="PIN"
+                    hint={pinIssue ?? `${PIN_LENGTH} digits. You will need to tell them what it is.`}
+                  >
+                    <PasswordField
+                      required
+                      // Not type="number": that strips a leading zero and
+                      // puts spinner arrows on a PIN box.
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={8}
+                      autoComplete="off"
+                      value={form.pin}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, pin: e.target.value.replace(/[^0-9]/g, '') }))
+                      }
+                      aria-invalid={Boolean(pinIssue) || undefined}
+                      placeholder="&bull;&bull;&bull;&bull;"
+                    />
+                  </Field>
+
+                  {/* Said plainly rather than buried, because it is the one
+                      real difference between this door and the other two. */}
+                  <p className="text-[12px] leading-relaxed text-ink-faint">
+                    You will know this PIN, so treat it like a till code rather
+                    than a personal password. Change it from their card any time.
+                  </p>
+                </>
+              ) : (
+                <Field label="Email" hint="Must be a working address &mdash; it is their sign-in">
                   <input
                     required
-                    type="password"
+                    type="email"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    spellCheck="false"
+                    value={form.email}
+                    onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                    placeholder="priya@restaurant.co.uk"
+                    className={inputClass}
+                  />
+                </Field>
+              )}
+
+              {mode === 'password' && (
+                <Field label="Temporary password" hint={`At least ${PASSWORD_MIN} characters`}>
+                  <PasswordField
+                    required
                     minLength={PASSWORD_MIN}
                     autoComplete="new-password"
                     value={form.password}
                     onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                    placeholder="••••••••"
-                    className={inputClass}
+                    placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;"
                   />
                 </Field>
               )}
@@ -424,7 +582,9 @@ function People({ staff, currentUserId, onError }) {
               key={person.id}
               person={person}
               isMe={person.id === currentUserId}
+              fullAccess={fullAccess}
               onError={onError}
+              onNotice={onNotice}
             />
           ))}
         </div>
@@ -473,13 +633,43 @@ function Choice({ checked, onChange, title, blurb, recommended }) {
 function AddedPanel({ added, onAgain }) {
   const invite = added.result?.invite
 
+  // A bookmarkable address with the username already in it, so a tablet at
+  // the pass opens on the right person and only the PIN gets typed.
+  const signInLink =
+    added.mode === 'username' && added.username
+      ? `${window.location.origin}/login?u=${encodeURIComponent(added.username)}`
+      : null
+
   return (
     <Card className="p-5">
       <p className="text-[15px] font-semibold text-state-ready">
         {added.name} is on the team
       </p>
 
-      {added.mode === 'password' ? (
+      {added.mode === 'username' ? (
+        <>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
+            They sign in as{' '}
+            <span className="font-semibold text-ink">@{added.username}</span> with the{' '}
+            {added.pin.length}-digit PIN you just set. Tell them both.
+          </p>
+          {signInLink && <CopyableLink link={signInLink} />}
+          <p className="mt-2 text-[12px] leading-relaxed text-ink-faint">
+            That link opens the sign-in box with the username already filled in.
+            Bookmark it on whichever device they use.
+          </p>
+          {/* They can work; a future PIN reset cannot. Worth saying now,
+              while somebody is looking, rather than on the evening it
+              matters. */}
+          {added.result?.loginRecord === false && (
+            <Banner tone="bad">
+              They can sign in, but the username record could not be saved, so
+              “Set a new PIN” will not work for them yet. Publish the security
+              rules, then add them again.
+            </Banner>
+          )}
+        </>
+      ) : added.mode === 'password' ? (
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
           Tell them the password you just set, and ask them to change it from{' '}
           <span className="font-semibold text-ink">Forgot your password?</span> on the
@@ -523,21 +713,19 @@ function AddedPanel({ added, onAgain }) {
  * two questions — "who is this" and "how do they get in" — are always asked
  * together, usually while the person is standing next to you.
  */
-function PersonCard({ person, isMe, onError }) {
+function PersonCard({ person, isMe, fullAccess, onError, onNotice }) {
   const isOwner = person.role === 'owner'
+  // No address at all, so every screen that would show or edit one has to
+  // show the username instead. Not a cosmetic difference: there is no inbox
+  // behind this account, so nothing may offer to email it anything.
+  const byUsername = Boolean(person.username)
+
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState({
-    name: person.name,
-    role: person.role,
-    email: person.email,
-    password: '',
-  })
+  const [draft, setDraft] = useState({ name: person.name, role: person.role, email: person.email })
   const [saving, setSaving] = useState(false)
 
   const open = () => {
-    // Password starts empty and an empty box means "leave it alone" — the
-    // store never sees a blank password as an instruction to clear one.
-    setDraft({ name: person.name, role: person.role, email: person.email, password: '' })
+    setDraft({ name: person.name, role: person.role, email: person.email })
     setEditing(true)
   }
 
@@ -545,7 +733,10 @@ function PersonCard({ person, isMe, onError }) {
     event.preventDefault()
     setSaving(true)
     try {
-      await updateStaff(person.id, draft)
+      // Name and role only for a username account: the username is the login
+      // key, and changing it would leave them unable to sign in with either
+      // the old name or the new one.
+      await updateStaff(person.id, byUsername ? { name: draft.name, role: draft.role } : draft)
       setEditing(false)
     } catch (err) {
       onError(err)
@@ -567,11 +758,11 @@ function PersonCard({ person, isMe, onError }) {
             />
           </Field>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={byUsername ? '' : 'grid grid-cols-2 gap-3'}>
             <Field label="Role">
               <select
                 value={draft.role}
-                disabled={isOwner}
+                disabled={isOwner || !fullAccess}
                 onChange={(e) => setDraft((d) => ({ ...d, role: e.target.value }))}
                 className={`${inputClass} disabled:opacity-50`}
               >
@@ -583,31 +774,32 @@ function PersonCard({ person, isMe, onError }) {
               </select>
             </Field>
 
-            <Field label="Email">
-              <input
-                required
-                type="email"
-                inputMode="email"
-                autoCapitalize="none"
-                spellCheck="false"
-                value={draft.email}
-                onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
-                className={inputClass}
-              />
-            </Field>
+            {!byUsername && (
+              <Field label="Email">
+                <input
+                  required
+                  type="email"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  spellCheck="false"
+                  value={draft.email ?? ''}
+                  onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
+                  className={inputClass}
+                />
+              </Field>
+            )}
           </div>
 
-          <Field label="New password" hint="Leave blank to keep the current one">
-            <input
-              type="password"
-              minLength={8}
-              autoComplete="new-password"
-              value={draft.password}
-              onChange={(e) => setDraft((d) => ({ ...d, password: e.target.value }))}
-              placeholder="••••••••"
-              className={inputClass}
-            />
-          </Field>
+          {/* There is deliberately no password box here. A browser cannot set
+              another account's password: for an email account only they can,
+              from the link below, and for a username account the PIN row does
+              it by issuing a new one. A field that always failed used to sit
+              here, and all it did was waste somebody's evening. */}
+          <p className="text-[12px] leading-relaxed text-ink-faint">
+            {byUsername
+              ? `Signs in as @${person.username}. Use Set a new PIN below to change it.`
+              : 'Passwords are changed by them, from the link below.'}
+          </p>
 
           <div className="flex gap-2 pt-1">
             <Button type="button" variant="quiet" onClick={() => setEditing(false)}>
@@ -644,7 +836,8 @@ function PersonCard({ person, isMe, onError }) {
             )}
             {/* The one thing an owner wants to know about a new starter that
                 the rest of the card cannot tell them: have they actually got
-                in yet. */}
+                in yet. Never shown for a username account, which has a PIN
+                from the moment it exists. */}
             {person.mustSetPassword && (
               <span className="rounded-pill bg-state-new-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-state-new">
                 Invited
@@ -654,9 +847,10 @@ function PersonCard({ person, isMe, onError }) {
           <p className="flex items-center gap-2 truncate text-[12px] text-ink-faint">
             {roleLabel(person.role)}
             <span>&middot;</span>
-            {/* The address is not a secret — it is on their payslip. The
-                password is never rendered anywhere. */}
-            <span className="truncate text-ink-soft">{person.email}</span>
+            {/* How they sign in, as they would say it out loud. Never the
+                made-up address behind a username: showing that would invite
+                somebody to try emailing it. */}
+            <span className="truncate text-ink-soft">{signInHandle(person)}</span>
           </p>
         </div>
 
@@ -684,8 +878,106 @@ function PersonCard({ person, isMe, onError }) {
         </div>
       </div>
 
-      {person.active && <ResetLinkRow person={person} onError={onError} />}
+      {person.active &&
+        (byUsername ? (
+          <PinRow person={person} onError={onError} onNotice={onNotice} />
+        ) : (
+          <ResetLinkRow person={person} onError={onError} />
+        ))}
     </Card>
+  )
+}
+
+/**
+ * "He has forgotten his PIN" — the single most common thing anybody will
+ * ever ask this screen, and it has to be answerable in ten seconds by
+ * whoever is on shift.
+ *
+ * Note what it does NOT do: it never shows the current PIN, because nothing
+ * anywhere knows it. Firebase holds a hash and this app holds nothing at all.
+ * The only thing on offer is a new one.
+ */
+function PinRow({ person, onError, onNotice }) {
+  const [open, setOpen] = useState(false)
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const issue = pin ? pinProblem(pin) : null
+
+  const save = async (event) => {
+    event.preventDefault()
+
+    const problem = pinProblem(pin)
+    if (problem) {
+      onError(new Error(problem))
+      return
+    }
+
+    setBusy(true)
+    try {
+      await resetStaffPin(person.id, pin.trim())
+      // Said upstairs rather than here. Resetting a PIN replaces the account
+      // behind the username, so this card is about to be swapped for a fresh
+      // one and anything written inside it would vanish unread.
+      onNotice?.(
+        `${person.name} can sign in as @${person.username} with the new PIN. The old one no longer works.`
+      )
+      setPin('')
+      setOpen(false)
+    } catch (err) {
+      onError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
+        <p className="text-[12px] leading-relaxed text-ink-faint">
+          Forgotten their PIN?
+        </p>
+        <Button size="sm" variant="quiet" onClick={() => setOpen(true)}>
+          Set a new PIN
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <form onSubmit={save} className="mt-3 space-y-2 border-t border-line pt-3">
+      <Field label={`New PIN for ${person.name}`} hint={issue ?? `${PIN_LENGTH} digits`}>
+        <PasswordField
+          required
+          autoFocus
+          inputMode="numeric"
+          pattern="[0-9]*"
+          maxLength={8}
+          autoComplete="off"
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
+          aria-invalid={Boolean(issue) || undefined}
+          placeholder="&bull;&bull;&bull;&bull;"
+        />
+      </Field>
+
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="quiet"
+          onClick={() => {
+            setPin('')
+            setOpen(false)
+          }}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" full disabled={busy}>
+          {busy ? 'Setting…' : 'Save and tell them'}
+        </Button>
+      </div>
+    </form>
   )
 }
 

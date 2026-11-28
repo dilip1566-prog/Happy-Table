@@ -20,7 +20,7 @@ import { AdminContext } from './context'
 const STORAGE_KEY = 'happytable-superadmin-session'
 
 const SUPER_ADMIN_EMAIL = (
-  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'aubangera@gmail.com'
+  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'dilip1566@gmail.com'
 ).toLowerCase().trim()
 
 function readStored() {

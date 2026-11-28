@@ -31,7 +31,16 @@ import {
   verifyPasswordResetCode,
 } from 'firebase/auth'
 import { isValidEmail, normaliseEmail } from '../lib/validate'
+import { nameMatches } from '../lib/guestName'
 import { PASSWORD_MIN, passwordProblem, randomPassword } from '../lib/passwords'
+import {
+  looksLikeEmail,
+  normaliseUsername,
+  pinProblem,
+  pinToPassword,
+  staffLoginEmail,
+  usernameProblem,
+} from '../lib/staffLogin'
 import { slugProblem } from '../lib/slug'
 import {
   addDoc,
@@ -312,7 +321,7 @@ export function suggestAccessCodes(count = 2, providedSessions) {
   return out
 }
 
-export async function findSessionByCode(code) {
+export async function findSessionByCode(code, name) {
   const wanted = String(code || '').trim()
   if (!wanted) return null
 
@@ -330,6 +339,22 @@ export async function findSessionByCode(code) {
   }
 
   for (const session of activeSessions) {
+    const codeMatches =
+      String(session.access_code).trim() === wanted ||
+      (session.tabs ?? []).some((t) => String(t.code).trim() === wanted)
+
+    // The name is the other half of the code. A code alone is a number
+    // somebody could have overheard; a code with the right first name came
+    // from the person the waiter handed it to.
+    //
+    // Reported as a mismatch rather than as "no such code", because a guest
+    // is far likelier to have spelled it differently from the waiter than to
+    // be trying it on. Nothing identifying is returned, so a party's name can
+    // never be read out of this by anyone who does not already know it.
+    if (codeMatches && session.party_name && !nameMatches(name, session.party_name)) {
+      return { table_number: null, nameMismatch: true }
+    }
+
     if (String(session.access_code).trim() === wanted) {
       return {
         session_id: session.session_id ?? session.id,
@@ -660,26 +685,92 @@ export async function fetchSessionsByStatus(status = 'active') {
  * staff of this restaurant, however valid their password — that is what
  * stops one restaurant's manager signing into another's floor.
  */
-export async function signInWithEmail(email, password) {
+export async function signInWithEmail(identifier, secret) {
   if (!auth) throw new Error('Firebase is not configured.')
-  const address = normaliseEmail(email)
-  if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
+  const typed = String(identifier ?? '').trim()
 
+  // An @ is the whole of how one box serves two kinds of account. It is the
+  // only difference a tired person cannot get wrong by accident, and both
+  // branches end at the same place with the same wording on failure.
+  if (looksLikeEmail(typed)) {
+    const address = normaliseEmail(typed)
+    if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
+    return finishSignIn(address, String(secret ?? ''), 'Email or password not recognised.')
+  }
+
+  return signInWithUsername(typed, secret)
+}
+
+/**
+ * Sign in a waiter or a cook who has no email address.
+ *
+ * The made-up address is looked up rather than re-derived, because a PIN
+ * reset moves the account to a new address while the username stays put.
+ * When there is no record — an unknown username, or rules refusing the read
+ * — it falls back to the address the first account would have had, so the
+ * attempt still fails as a wrong password rather than as a different shape
+ * of error that would tell a stranger which usernames exist.
+ */
+async function signInWithUsername(typed, pin) {
+  const username = normaliseUsername(typed)
+  const digits = String(pin ?? '').trim()
+  const refused = 'Username or PIN not recognised.'
+
+  if (!username) throw new Error('Enter your username.')
+  if (!digits) throw new Error('Enter your PIN.')
+  if (usernameProblem(username)) throw new Error(refused)
+
+  const rid = requireTenant()
+
+  let address = null
+  try {
+    const snap = await getDoc(doc(rootOf(rid), 'logins', username))
+    if (snap.exists()) address = snap.data()?.loginEmail ?? null
+  } catch {
+    /* No read, no hint. Fall through to the derived address below. */
+  }
+
+  return finishSignIn(
+    address || staffLoginEmail(username, rid),
+    pinToPassword(digits, rid),
+    refused
+  )
+}
+
+/**
+ * The half both doors share: prove the credential, then ask this restaurant
+ * whether that person works here.
+ *
+ * Two steps on purpose. Firebase Auth proves the person holds the password;
+ * the staff document under this restaurant says whether they work here and
+ * in what role. An account with no document at this tenant is simply not
+ * staff of this restaurant, however valid their password — that is what
+ * stops one restaurant's manager signing into another's floor, and what
+ * makes a retired account inert without deleting it.
+ */
+async function finishSignIn(address, password, refused) {
   let credential
   try {
     credential = await signInWithEmailAndPassword(auth, address, String(password ?? ''))
-  } catch {
+  } catch (error) {
     // Deliberately one message for every failure. Distinguishing "no such
     // account" from "wrong password" tells a stranger which addresses are
-    // worth guessing at.
-    throw new Error('Email or password not recognised.')
+    // worth guessing at. The lockout is the exception: a person locked out
+    // by somebody else's guessing needs to know that waiting fixes it.
+    if (error?.code === 'auth/too-many-requests') {
+      throw new Error(
+        'Too many wrong attempts. Firebase has paused this account for a few ' +
+          'minutes — wait, then try again.'
+      )
+    }
+    throw new Error(refused)
   }
 
   const uid = credential.user.uid
   const snap = await getDoc(doc(root(), 'staff', uid))
   if (!snap.exists() || snap.data().isActive !== true) {
     await signOut(auth)
-    throw new Error('Email or password not recognised.')
+    throw new Error(refused)
   }
 
   const data = snap.data()
@@ -697,7 +788,8 @@ export async function signInWithEmail(email, password) {
   return {
     id: uid,
     name: data.name,
-    email: data.email ?? address,
+    email: data.email ?? null,
+    username: data.username ?? null,
     role: data.role,
     active: true,
   }
@@ -811,16 +903,33 @@ export async function resetAll() {
  * plan. The trade is that it runs in the browser, which is acceptable only
  * because the security rules enforce owner-only writes independently.
  */
-export async function addStaff({ name, role, email, password, restaurantId: explicitRid }) {
+export async function addStaff({
+  name,
+  role,
+  email,
+  username,
+  pin,
+  password,
+  restaurantId: explicitRid,
+}) {
   const trimmed = String(name || '').trim()
   if (!trimmed) throw new Error('Name is required.')
+
+  const restaurantId = explicitRid || requireTenant()
+
+  // A username is the instruction to make this a username-and-PIN account.
+  // Nothing guesses it from the role: a manager may well want one, and a
+  // waiter with a real work address should be allowed to use it.
+  if (String(username ?? '').trim()) {
+    return addStaffWithUsername({ name: trimmed, role, username, pin, restaurantId })
+  }
 
   const address = normaliseEmail(email)
   if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
 
   // No password means invite them instead. Firebase Auth has no account
   // without one, so the account is created with a CSPRNG string that is
-  // generated, used once and dropped — it is never returned, logged or
+  // generated, used once and dropped - it is never returned, logged or
   // shown, and the set-your-password email that follows is the only way in.
   const invited = !String(password ?? '')
   if (!invited) {
@@ -829,45 +938,26 @@ export async function addStaff({ name, role, email, password, restaurantId: expl
   }
   const initial = invited ? randomPassword() : String(password)
 
-  const restaurantId = explicitRid || requireTenant()
-  const secondary = initializeApp(firebaseConfig, `staff-signup-${Date.now()}`)
-
-  let uid
-  try {
-    const credential = await createUserWithEmailAndPassword(
-      getAuth(secondary),
-      address,
-      initial
-    )
-    uid = credential.user.uid
-  } catch (error) {
-    if (error?.code === 'auth/email-already-in-use') {
-      throw new Error('That email address already has an account.')
-    }
-    if (error?.code === 'auth/weak-password') {
-      throw new Error(`Password must be at least ${PASSWORD_MIN} characters.`)
-    }
-    throw error
-  } finally {
-    await deleteApp(secondary).catch(() => {})
-  }
+  const uid = await createAuthAccount(address, initial, 'staff-signup')
 
   await setDoc(doc(db, 'restaurants', restaurantId, 'staff', uid), {
     name: trimmed,
     email: address,
+    username: null,
+    loginEmail: address,
     role: role || 'waiter',
     isActive: true,
     restaurantId,
     // Recorded so the owner's screen can show who is still waiting to choose
     // a password. Cleared on first successful sign-in, not on the reset
-    // itself — Firebase completes that without telling the app.
+    // itself - Firebase completes that without telling the app.
     mustSetPassword: invited,
   })
 
   if (!invited) return { id: uid, invite: null }
 
   // The account exists either way. If the mail fails, say so rather than
-  // reporting a clean invite nobody received — the owner has a Send link
+  // reporting a clean invite nobody received - the owner has a Send link
   // again button on the person's card for exactly this.
   try {
     await sendPasswordResetEmail(auth, address)
@@ -878,6 +968,214 @@ export async function addStaff({ name, role, email, password, restaurantId: expl
       invite: { email: address, name: trimmed, delivered: false, reason: error?.code ?? null },
     }
   }
+}
+
+/**
+ * Hire a waiter or a cook who has no email address.
+ *
+ * Three writes, in an order chosen so that every partial failure leaves a
+ * state somebody can see and fix:
+ *
+ *   1. the Firebase Auth account        - nothing can sign in yet
+ *   2. restaurants/{rid}/staff/{uid}    - now they can
+ *   3. restaurants/{rid}/logins/{name}  - now a PIN reset can find them
+ *
+ * Step 3 is a convenience, not a requirement: sign-in falls back to the
+ * address step 1 used, so somebody added while that write failed can still
+ * get in. Only their PIN reset would need the record putting right.
+ *
+ * There is no invite and no email here, so a PIN is compulsory and whoever
+ * sets it knows it. That is the deliberate trade: a waiter's login is a work
+ * credential like a till code, not a personal account, and the alternative
+ * in a real kitchen is twenty waiters sharing one.
+ */
+async function addStaffWithUsername({ name, role, username, pin, restaurantId }) {
+  const handle = normaliseUsername(username)
+
+  const nameIssue = usernameProblem(handle)
+  if (nameIssue) throw new Error(nameIssue)
+
+  const digits = String(pin ?? '').trim()
+  const pinIssue = pinProblem(digits)
+  if (pinIssue) throw new Error(pinIssue)
+
+  const chosenRole = role || 'waiter'
+  const address = staffLoginEmail(handle, restaurantId, 1)
+
+  // Firebase refusing a duplicate address is also the duplicate-username
+  // check. Doing it this way rather than reading the logins collection first
+  // means two people adding the same name at the same time cannot both win.
+  const uid = await createAuthAccount(
+    address,
+    pinToPassword(digits, restaurantId),
+    'staff-username',
+    'That username is already in use here. Try adding a number or a surname initial.'
+  )
+
+  await setDoc(doc(db, 'restaurants', restaurantId, 'staff', uid), {
+    name,
+    email: null,
+    username: handle,
+    loginEmail: address,
+    role: chosenRole,
+    isActive: true,
+    restaurantId,
+    // They have a PIN already, so there is nothing to wait for.
+    mustSetPassword: false,
+  })
+
+  // Best effort, and deliberately after the account works. Sign-in falls back
+  // to the address above when this record is missing, so a hire is never
+  // blocked by it - most likely cause being security rules that have not been
+  // published yet. The caller is told, because a PIN reset DOES need it.
+  let loginRecord = true
+  try {
+    await setDoc(doc(rootOf(restaurantId), 'logins', handle), {
+      username: handle,
+      loginEmail: address,
+      generation: 1,
+      role: chosenRole,
+      staffId: uid,
+    })
+  } catch {
+    loginRecord = false
+  }
+
+  return { id: uid, invite: null, username: handle, loginRecord }
+}
+
+/**
+ * Give somebody a new PIN when they have forgotten the old one.
+ *
+ * This is longer than it looks like it ought to be, and the reason is worth
+ * writing down: a browser CANNOT change another account's password. Only the
+ * Firebase Admin SDK can, and that needs a service account and a server,
+ * which this platform deliberately does not have.
+ *
+ * So a new PIN means a new account. The username the person types never
+ * changes; what changes is the made-up address it points at. The old account
+ * is left in place but its staff document is retired, which makes it inert -
+ * finishSignIn refuses anyone without an active staff document - and keeps
+ * the orders it is named on intact. Deleting it would put holes in the
+ * history of a shift.
+ *
+ * The order matters. Until the logins record is repointed the old PIN still
+ * works; after it, the new one does. There is no window in which neither
+ * does, which is the one failure that would leave a waiter stood at a till
+ * unable to work.
+ */
+export async function resetStaffPin(staffId, pin, explicitRid) {
+  if (!db) throw new Error('Firebase is not configured.')
+
+  const restaurantId = explicitRid || requireTenant()
+  const digits = String(pin ?? '').trim()
+
+  const pinIssue = pinProblem(digits)
+  if (pinIssue) throw new Error(pinIssue)
+
+  const oldRef = doc(rootOf(restaurantId), 'staff', String(staffId))
+  const oldSnap = await getDoc(oldRef)
+  if (!oldSnap.exists()) throw new Error('That person no longer exists.')
+
+  const person = oldSnap.data()
+  const handle = normaliseUsername(person.username)
+  if (!handle) {
+    throw new Error(
+      'They sign in with an email address, so only they can change their own ' +
+        'password. Send them a set-password link instead.'
+    )
+  }
+
+  const loginRef = doc(rootOf(restaurantId), 'logins', handle)
+  const loginSnap = await getDoc(loginRef)
+  const generation = Number(loginSnap.data()?.generation ?? 1) + 1
+
+  const address = staffLoginEmail(handle, restaurantId, generation)
+  const uid = await createAuthAccount(
+    address,
+    pinToPassword(digits, restaurantId),
+    'pin-reset',
+    'Could not issue a new PIN for that username. Try once more.'
+  )
+
+  await setDoc(doc(rootOf(restaurantId), 'staff', uid), {
+    name: person.name,
+    email: null,
+    username: handle,
+    loginEmail: address,
+    role: person.role,
+    isActive: true,
+    restaurantId,
+    mustSetPassword: false,
+  })
+
+  // The switch itself, and the one write here that cannot be best-effort: if
+  // it fails, nothing has changed for the person and the error below says so.
+  await setDoc(loginRef, {
+    username: handle,
+    loginEmail: address,
+    generation,
+    role: person.role,
+    staffId: uid,
+  })
+
+  // Retired rather than deleted, and last, so a failure here leaves two
+  // working logins rather than none. The owner's list shows only active
+  // people, so the old card disappears either way.
+  await updateDoc(oldRef, { isActive: false, supersededBy: uid })
+
+  return { id: uid, username: handle }
+}
+
+/**
+ * Create a Firebase Auth account without being signed out of your own.
+ *
+ * Through a throwaway second Firebase app: using the main one would sign the
+ * owner out and sign the new starter in halfway through the form - the owner
+ * would be ejected from their own People screen. The second app is torn down
+ * as soon as the uid is in hand.
+ *
+ * This is why the platform needs no Cloud Function and stays on the free
+ * plan. The trade is that it runs in the browser, which is acceptable only
+ * because the security rules enforce who may write a staff document
+ * independently. An Auth account on its own grants nothing at all.
+ */
+async function createAuthAccount(address, password, label, takenMessage) {
+  const secondary = initializeApp(firebaseConfig, label + '-' + Date.now())
+
+  try {
+    const credential = await createUserWithEmailAndPassword(
+      getAuth(secondary),
+      address,
+      password
+    )
+    return credential.user.uid
+  } catch (error) {
+    if (error?.code === 'auth/email-already-in-use') {
+      throw new Error(takenMessage ?? 'That email address already has an account.')
+    }
+    if (error?.code === 'auth/weak-password') {
+      throw new Error('Password must be at least ' + PASSWORD_MIN + ' characters.')
+    }
+    if (error?.code === 'auth/invalid-email') {
+      throw new Error('That sign-in name cannot be used. Try a simpler one.')
+    }
+    throw error
+  } finally {
+    await deleteApp(secondary).catch(() => {})
+  }
+}
+
+/**
+ * A staff document as the screens want it.
+ *
+ * `isActive` in the database, `active` in the app: one name on each side of
+ * this seam rather than two names loose in both. This was missing entirely,
+ * so every call to fetchRestaurantStaff threw a ReferenceError.
+ */
+const hydrateStaff = (snapshot) => {
+  const data = snapshot.data() ?? {}
+  return { id: snapshot.id, ...data, active: data.isActive !== false }
 }
 
 export async function fetchRestaurantStaff(restaurantId) {
@@ -904,20 +1202,40 @@ export async function updateStaff(id, changes, explicitRid) {
 
   if ('password' in payload) {
     if (payload.password) {
+      // True of an email account: a browser cannot set another person's
+      // Firebase password, so this is a refusal rather than a policy. A
+      // username account has resetStaffPin, which works around it by issuing
+      // a new account, and the screen points there instead.
       throw new Error(
-        'A password can only be set by the person themselves. Ask them to use ' +
-          'Forgot password on the sign-in page.'
+        snap.data().username
+          ? 'Use “Set a new PIN” on their card instead.'
+          : 'A password can only be set by the person themselves. Ask them to use ' +
+            'Forgot password on the sign-in page.'
       )
     }
     delete payload.password
   }
 
+  // The login key, not a display field. Changing it would leave the logins
+  // record pointing at the old name and the person unable to sign in with
+  // either; a different username is a different account.
+  for (const locked of ['username', 'loginEmail', 'supersededBy']) {
+    if (locked in payload) delete payload[locked]
+  }
+
   if (payload.email !== undefined) {
-    const address = normaliseEmail(payload.email)
-    if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
-    // Note this changes the record, not the sign-in. Firebase Auth holds the
-    // address they actually log in with, and only they can change it.
-    payload.email = address
+    // A username account has no address, and an empty box must not be read
+    // as an instruction to invent one.
+    if (!String(payload.email ?? '').trim()) {
+      if (snap.data().username) payload.email = null
+      else throw new Error('Enter a valid email address.')
+    } else {
+      const address = normaliseEmail(payload.email)
+      if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
+      // Note this changes the record, not the sign-in. Firebase Auth holds the
+      // address they actually log in with, and only they can change it.
+      payload.email = address
+    }
   }
 
   if (snap.data().role === 'owner') {
@@ -1009,7 +1327,7 @@ async function commitAll(writes) {
  * way into this collection is the console or a service account.
  */
 export const SUPER_ADMIN_EMAIL = (
-  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'aubangera@gmail.com'
+  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'dilip1566@gmail.com'
 ).toLowerCase().trim()
 
 export async function signInPlatformAdmin(email, password) {
@@ -1020,13 +1338,54 @@ export async function signInPlatformAdmin(email, password) {
   // Strict restriction: only the designated super admin account may access this dashboard.
   if (address !== SUPER_ADMIN_EMAIL) {
     if (auth.currentUser) await signOut(auth).catch(() => {})
-    throw new Error('This account does not have Super Admin access. Work at a restaurant? Sign in on your restaurant’s own address.')
+    // Tagged, because this is not a credential problem and must not be
+    // offered a password reset. A restaurant owner who lands here has the
+    // right password for the wrong door, and resetting it sends them round
+    // a loop that cannot end — the account will still not be the operator
+    // afterwards.
+    const wrongDoor = new Error(
+      'This account does not have Super Admin access. Work at a restaurant? Sign in on your restaurant’s own address.'
+    )
+    wrongDoor.kind = 'not-admin'
+    throw wrongDoor
   }
 
   let credential
   try {
     credential = await signInWithEmailAndPassword(auth, address, String(password ?? ''))
   } catch (err) {
+    // One message for a wrong credential, because naming which half was
+    // wrong tells a stranger which addresses are worth guessing at.
+    //
+    // But everything else gets its own message. The operator is a single
+    // named person with nobody to ask, and "email or password not
+    // recognised" when the real answer is "Firebase has locked you out for
+    // ten minutes" or "you are offline" sends them to reset a password that
+    // was never the problem. That is exactly how an afternoon disappears.
+    const code = err?.code ?? ''
+
+    if (code === 'auth/too-many-requests') {
+      throw new Error(
+        'Too many attempts — Firebase has paused sign-in for this account. Wait a few minutes and try again; the right password will be refused until then.'
+      )
+    }
+    if (code === 'auth/user-disabled') {
+      throw new Error('This account has been disabled in the Firebase console.')
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('Could not reach Firebase. Check the connection and try again.')
+    }
+    if (code === 'auth/invalid-api-key' || code === 'auth/api-key-not-valid') {
+      throw new Error('This build has an invalid Firebase API key. Check VITE_FIREBASE_API_KEY.')
+    }
+
+    // In development, say exactly what Firebase said. The vague message is
+    // there to stop a stranger learning which addresses exist; there is no
+    // stranger at a localhost dev server, and the operator debugging their
+    // own lockout needs the code, not the euphemism.
+    if (import.meta.env.DEV) {
+      throw new Error(`Email or password not recognised. [Firebase: ${code || 'no code'}]`)
+    }
     throw new Error('Email or password not recognised.')
   }
 

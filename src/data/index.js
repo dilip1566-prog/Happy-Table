@@ -86,6 +86,15 @@ export const sendPasswordReset = backend.sendPasswordReset
 export const checkResetToken = backend.checkResetToken
 export const completePasswordReset = backend.completePasswordReset
 
+/**
+ * A new PIN for somebody who signs in with a username.
+ *
+ * Separate from updateStaff because it is not an edit: no browser can change
+ * another account password, so the live backend issues a brand new account
+ * behind the same username. See resetStaffPin in firestoreAdapter.
+ */
+export const resetStaffPin = backend.resetStaffPin ?? null
+
 export const updateStaff = backend.updateStaff
 export const removeStaff = backend.removeStaff
 export const setRolePermission = backend.setRolePermission

@@ -71,7 +71,13 @@ function Shell({ children }) {
             {restaurant?.name ?? 'Happy Table'}
           </p>
           <p className="mt-2 text-[12px] uppercase tracking-[0.14em] text-ink-faint">
-            Staff passwords
+            {/* Not "staff passwords". The owner is stored in the same staff
+                list with role 'owner', so this is their page too — and an
+                owner who reads "staff" here reasonably concludes it is not,
+                goes looking for an owner password that does not exist, and
+                ends up stuck. There is one account per person and one
+                password, whatever their role. */}
+            Sign-in help
           </p>
         </div>
         {children}
