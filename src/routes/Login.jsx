@@ -4,6 +4,7 @@ import { useAuth } from '../auth/context'
 import { useRestaurant } from '../tenant/context'
 import { isValidEmail } from '../lib/validate'
 import { looksLikeEmail, usernameProblem } from '../lib/staffLogin'
+import { areaForRole, canonical, inArea } from '../lib/staffArea'
 import { Banner, Button, Field, inputClass } from '../components/ui'
 import { PasswordField } from '../components/PasswordField'
 
@@ -28,34 +29,22 @@ const ROUTE_PERMISSION = {
 }
 
 /**
- * /owner and /manager are the same screens at two addresses (see App.jsx), so
- * the permission table is written once under /manager and anything arriving
- * under /owner is read against it.
- */
-function asManagerPath(path) {
-  return path.startsWith('/owner') ? '/manager' + path.slice('/owner'.length) : path
-}
-
-/**
  * Where to send somebody who has just signed in.
  *
- * An owner goes to /owner and everybody else to /manager. Same screens either
- * way; the only thing this changes is the word in the address bar, which is
- * worth changing because an owner reading "manager" there reasonably concluded
- * they had been given the wrong account.
+ * The tables above are written under /manager, the canonical name; an owner
+ * arriving at /owner/people is read against /manager/people, and the answer
+ * is written back out under whichever word belongs to their role.
+ *
+ * The rewrite is applied to the remembered destination as well as the
+ * default. Signing out of /owner leaves /owner as the remembered
+ * destination, and the next person on that tablet is usually a waiter - who
+ * would then be looking at the word the owner asked us to remove, which is
+ * the same confusion the other way round.
  */
 function landingFor(requested, can, role) {
-  const prefix = role === 'owner' ? '/owner' : '/manager'
+  const forRole = (path) => inArea(path, areaForRole(role))
 
-  // Applied to the remembered destination as well as the default, not just
-  // the default. Signing out of /owner leaves /owner as the remembered
-  // destination, and the next person on that tablet is usually a waiter -
-  // who would then be looking at the word the owner asked us to remove,
-  // which is the same confusion the other way round. /kitchen is untouched:
-  // the pattern only matches the two names this area answers to.
-  const forRole = (path) => path.replace(/^\/(owner|manager)/, prefix)
-
-  const needed = requested ? ROUTE_PERMISSION[asManagerPath(requested)] : null
+  const needed = requested ? ROUTE_PERMISSION[canonical(requested)] : null
   if (requested && (!needed || can(needed))) return forRole(requested)
 
   const match = HOME_BY_PERMISSION.find(([permission]) => can(permission))

@@ -3,6 +3,7 @@ import { useRestaurant } from '../../tenant/context'
 import { useTables } from '../../hooks/useTables'
 import { useAuth } from '../../auth/context'
 import { roleLabel } from '../../auth/permissions'
+import { areaOf } from '../../lib/staffArea'
 
 /**
  * Manager chrome, built for a tablet held in landscape at the pass.
@@ -37,8 +38,9 @@ export default function ManagerLayout() {
   const location = useLocation()
 
   // Stay where they came in. Read from the address rather than the role, so
-  // an owner who followed a manager's link keeps that link's address.
-  const base = location.pathname.startsWith('/owner') ? '/owner' : '/manager'
+  // an owner who followed a waiter's link keeps that link's address and does
+  // not get bounced somewhere else on their first tap.
+  const base = areaOf(location.pathname)
 
   const visibleTabs = TABS.filter((tab) =>
     tab.anyOf ? canAny(...tab.anyOf) : can(tab.permission)

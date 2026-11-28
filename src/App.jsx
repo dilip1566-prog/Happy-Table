@@ -4,6 +4,7 @@ import { TenantProvider } from './tenant/TenantProvider'
 import { AuthProvider } from './auth/AuthProvider'
 import { Require } from './auth/Guard'
 import PlatformRoutes from './routes/platform/PlatformRoutes'
+import { STAFF_AREAS } from './lib/staffArea'
 import Landing from './routes/Landing'
 import Login from './routes/Login'
 import ResetPassword from './routes/ResetPassword'
@@ -58,17 +59,18 @@ export default function App() {
 
           {/* Staff.
               ---------------------------------------------------------------
-              The same screens are served at two addresses: /owner and
-              /manager. Not a redirect and not a duplicate of the screens -
-              one subtree, mounted twice, so there is nothing to keep in step.
+              One subtree, mounted once per name in STAFF_AREAS - /owner,
+              /manager, /waiter. Not redirects and not copies, so there is
+              nothing to keep in step.
 
               Why bother: an owner signing in used to land on a web address
               that said "manager", and read it as having been given the wrong
               account. The role was correct and the address was the name of
-              the area, but nobody should have to be told that. An owner now
-              lands on /owner, everybody else on /manager, and either address
-              works for either of them so an old bookmark never breaks. */}
-          {['/owner', '/manager'].map((base) => (
+              the area, but nobody should have to be told that. Each role now
+              lands on its own word, and every word works for everybody, so no
+              bookmark breaks and nobody is shut out by following a
+              colleague's link. See src/lib/staffArea.js. */}
+          {STAFF_AREAS.map((base) => (
             <Route
               key={base}
               path={base}
