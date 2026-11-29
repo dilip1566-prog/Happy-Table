@@ -10,10 +10,12 @@ import {
   suggestAccessCodes,
 } from '../../data'
 import { useTables } from '../../hooks/useTables'
+import { useCalls } from '../../hooks/useCalls'
 import { useSessions } from '../../hooks/useSessions'
 import { useTicker } from '../../hooks/useTicker'
 import { useAuth } from '../../auth/context'
 import { minutesSince } from '../../lib/format'
+import { CallsStrip } from './CallsStrip'
 import {
   Banner,
   Button,
@@ -37,6 +39,9 @@ import {
 export default function ManagerDashboard() {
   const { tables, pending, occupied, needsClearing, free, loading } = useTables()
   const { sessions } = useSessions()
+  // Tables asking for somebody. Above everything else on the screen, because
+  // it is the only thing here that is a person waiting rather than a state.
+  const { calls, byTable: callsByTable } = useCalls()
   const { can, user } = useAuth()
   useTicker(20000)
 
@@ -144,6 +149,11 @@ export default function ManagerDashboard() {
 
   return (
     <div className="space-y-6">
+      {/* First thing on the floor plan. A guest who has tapped the
+          button is already waiting, and everything else on this screen
+          is a state rather than a person. */}
+      <CallsStrip calls={calls} canAttend={can('floor.view')} />
+
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <Stat label="Waiting" value={pending.length} tone={pending.length ? 'new' : undefined} />
         <Stat label="Occupied" value={occupied.length} tone="fire" />
@@ -183,6 +193,7 @@ export default function ManagerDashboard() {
               session={sessionFor(table)}
               selected={selected.includes(table.table_number)}
               canSeat={canSeat}
+              call={callsByTable.get(String(table.table_number)) ?? null}
               onSelect={() => toggle(table.table_number)}
               onOpen={() => setOpenTableId(table.id)}
               onDismiss={() => rejectTable(table.table_number).catch(setError)}
@@ -248,7 +259,7 @@ export default function ManagerDashboard() {
 // Tile
 // ---------------------------------------------------------------------------
 
-function TableTile({ table, session, selected, canSeat, onSelect, onOpen, onDismiss }) {
+function TableTile({ table, session, selected, canSeat, call, onSelect, onOpen, onDismiss }) {
   const { status, table_number: number, seats } = table
   const waiting = status === 'pending_approval'
   const busy = status === 'occupied'
@@ -283,6 +294,30 @@ function TableTile({ table, session, selected, canSeat, onSelect, onOpen, onDism
       }`}
     >
       <span className={`absolute inset-y-0 left-0 w-1 ${edge}`} />
+
+      {/* The strip at the top of the page is where a call gets dealt with.
+          This is only so that somebody looking at the room, rather than at
+          the list, can see which table it is. Claimed calls are marked more
+          quietly: somebody is already on their way. */}
+      {call && (
+        <span
+          title={
+            call.status === 'claimed'
+              ? `${call.claimed_by?.name ?? 'Somebody'} is going`
+              : 'Waiting for a waiter'
+          }
+          className={`absolute right-2 top-2 grid size-6 place-items-center rounded-full text-[13px] ${
+            call.status === 'claimed'
+              ? 'bg-raised text-ink-faint'
+              : 'pulse-soft bg-accent text-white'
+          }`}
+        >
+          {call.status === 'claimed' ? '✓' : '⚑'}
+          <span className="sr-only">
+            {call.status === 'claimed' ? 'a waiter is going' : 'waiting for a waiter'}
+          </span>
+        </span>
+      )}
 
       <button
         onClick={handleClick}

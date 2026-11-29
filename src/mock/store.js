@@ -176,6 +176,9 @@ function createStore(tenantId) {
       orders: [],
       soldOut: [...(seed.soldOut ?? [])],
       staff: seed.staff(),
+      // Open and claimed waiter calls. Demo data only, so they live and die
+      // with the page like everything else here.
+      calls: [],
       rolePermissions: JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS)),
       // Outstanding set-your-password links. Firebase keeps these itself and
       // mails them out; with no mail server here they are handed back to the
@@ -192,6 +195,7 @@ function createStore(tenantId) {
       inventory: new Set(),
       staff: new Set(),
       access: new Set(),
+      calls: new Set(),
     },
   }
 }
@@ -207,13 +211,21 @@ const S = () => storeFor().state
 /** The active restaurant's listeners. */
 const L = () => storeFor().listeners
 
-const clone = (value) => JSON.parse(JSON.stringify(value))
+// undefined is not JSON, and JSON.parse(undefined) throws somewhere far
+// from whatever forgot to send the field. Treated as absent instead.
+const clone = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
 const wait = (ms = LATENCY_MS) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function payloadFor(target, key) {
   if (key === 'inventory') return { sold_out_items: [...target.state.soldOut] }
   if (key === 'access') return clone(target.state.rolePermissions)
-  return clone(target.state[key])
+  // Open and claimed only, matching the live query. A finished call is
+  // history and belongs in a report, not on the screen of somebody working
+  // a floor.
+  if (key === 'calls') {
+    return clone((target.state.calls ?? []).filter((c) => c.status !== 'done'))
+  }
+  return clone(target.state[key] ?? null)
 }
 
 function snapshotFor(key) {
@@ -273,27 +285,33 @@ function emit(key) {
 function adopt(tenant, incoming) {
   if (!incoming || !tenant) return
   const target = storeFor(tenant)
+  // Spread over the existing state rather than listing the fields.
+  //
+  // This used to name each one, and the trouble with that is silent: add a
+  // collection anywhere in this file and cross-tab sync quietly deletes it,
+  // because adopt rebuilt state without it. That is what happened to `calls`
+  // the day it was added - the guest's phone and the floor plan are usually
+  // different tabs, so the one path that mattered was the one that dropped
+  // it, and the failure arrived as "cannot read properties of undefined"
+  // several layers away from the cause.
+  //
+  // Spreading over the current state also means a field the sender does not
+  // have yet - an older tab left open across a reload - leaves ours alone
+  // instead of blanking it.
   target.state = {
-    tables: incoming.tables,
-    sessions: incoming.sessions,
-    menu: incoming.menu,
-    orders: incoming.orders,
-    soldOut: incoming.soldOut,
-    staff: incoming.staff,
-    rolePermissions: incoming.rolePermissions,
+    ...target.state,
+    ...incoming,
     // Carried across tabs like everything else, or a link issued in the
     // owner's window would be unredeemable in the one the new starter opens.
     resets: incoming.resets ?? [],
   }
   // Notify locally only — re-broadcasting here would put two tabs in an
   // endless echo.
+  // payloadFor, not a second copy of it. The copy that used to live here is
+  // how `calls` ended up filtered in one path and not the other: two
+  // definitions of the same thing, and only one of them got updated.
   for (const key of Object.keys(target.listeners)) {
-    const payload =
-      key === 'inventory'
-        ? { sold_out_items: [...target.state.soldOut] }
-        : key === 'access'
-          ? clone(target.state.rolePermissions)
-          : clone(target.state[key])
+    const payload = payloadFor(target, key)
     for (const callback of target.listeners[key]) callback(payload)
   }
 }
@@ -1607,4 +1625,79 @@ export async function recordMenuDeclaration(restaurantId, { name } = {}) {
   const person = String(name ?? '').trim()
   if (person.length < 2) throw new Error('Enter the name of the person who checked it.')
   return { confirmedBy: person, created_at: new Date() }
+}
+
+
+// ---------------------------------------------------------------------------
+// Calling a waiter
+//
+// Same two steps as the live backend: a waiter claims a call before attending
+// it, so the floor can see who is going. See callWaiter in firestoreAdapter
+// for why that second tap earns its place.
+// ---------------------------------------------------------------------------
+
+export async function callWaiter({ tableNumber, sessionId, reason = null }) {
+  await wait(160)
+
+  const table = String(tableNumber ?? '').trim()
+  if (!table) throw new Error('No table to call from.')
+  if (!sessionId) throw new Error('Only a seated table can call a waiter.')
+
+  // One open call per table. Tapping five times does not make a table five
+  // times more urgent, and five rows for table 9 is worse than one.
+  const existing = S().calls.find(
+    (c) => c.table_number === table && c.status !== 'done'
+  )
+  if (existing) return { id: existing.id, alreadyOpen: true }
+
+  const call = {
+    id: `call_${Date.now().toString(36)}`,
+    table_number: table,
+    session_id: sessionId,
+    reason: reason || null,
+    status: 'open',
+    claimed_by: null,
+    claimed_at: null,
+    done_at: null,
+    created_at: new Date(),
+  }
+
+  S().calls.push(call)
+  emit('calls')
+  return { id: call.id, alreadyOpen: false }
+}
+
+export async function claimCall(callId, staff) {
+  await wait(120)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  if (call.status === 'done') throw new Error('That call has already been dealt with.')
+  if (call.status === 'claimed' && call.claimed_by?.id !== staff?.id) {
+    throw new Error(`${call.claimed_by?.name ?? 'Somebody else'} is already going.`)
+  }
+
+  call.status = 'claimed'
+  call.claimed_by = staff ? { id: staff.id, name: staff.name, role: staff.role } : null
+  call.claimed_at = new Date()
+  emit('calls')
+  return { id: call.id }
+}
+
+export async function releaseCall(callId) {
+  await wait(100)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  call.status = 'open'
+  call.claimed_by = null
+  call.claimed_at = null
+  emit('calls')
+}
+
+export async function completeCall(callId) {
+  await wait(100)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  call.status = 'done'
+  call.done_at = new Date()
+  emit('calls')
 }

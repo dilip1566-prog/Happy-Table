@@ -162,6 +162,43 @@ service cloud.firestore {
         allow delete: if false;                    // cancel, do not erase
       }
 
+      // --- calls: a table asking for somebody ---------------------------------
+      //
+      // A guest taps once and every floor device lights up. The document
+      // holds a table number, an optional one-word reason, and the name of
+      // whoever said they would go. No personal data of any kind, which is
+      // what makes the open read below acceptable - a guest has to be able
+      // to see that their own call was picked up.
+      //
+      // A guest may raise one and may never touch it again. Only staff claim
+      // and complete, which matters because claimed_by is what the whole
+      // floor trusts when it decides not to walk over.
+      match /calls/{callId} {
+        allow read: if true;
+
+        // The session check is the whole gate. A QR sticker is readable from
+        // the pavement, so without it anybody passing the window could ring
+        // the bell on a table they are not sitting at. Pinning the shape as
+        // well as the session stops a guest filing a call that arrives
+        // pre-claimed by a waiter who knows nothing about it.
+        allow create: if isStaff(rid)
+          || (
+            request.resource.data.status == 'open'
+            && request.resource.data.claimed_by == null
+            && request.resource.data.table_number is string
+            && request.resource.data.session_id is string
+            && exists(/databases/$(database)/documents/restaurants/$(rid)/sessions/$(request.resource.data.session_id))
+            && get(/databases/$(database)/documents/restaurants/$(rid)/sessions/$(request.resource.data.session_id)).data.status == 'active'
+          );
+
+        allow update: if isStaff(rid);
+
+        // Marked done, never removed. How long calls waited is the number an
+        // owner will look at every morning, and it cannot be recovered from
+        // rows that were thrown away.
+        allow delete: if false;
+      }
+
       // --- config: inventory and the permission matrix ----------------------
       match /config/{docId} {
         // Guests read the 86 list so sold-out dishes grey out live.

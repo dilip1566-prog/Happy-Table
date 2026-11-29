@@ -211,6 +211,27 @@ export function subscribe(key, callback) {
     )
   }
 
+  if (key === 'calls') {
+    // Open and claimed, never done. A finished call is history and belongs in
+    // a report, not on the screen of somebody working a floor.
+    //
+    // Sorted here rather than by Firestore: an inequality plus an orderBy on
+    // a different field needs a composite index, and the whole point of this
+    // feature is that it works the moment somebody turns it on. A dining room
+    // never has enough open calls for the sort to cost anything.
+    const q = query(col('calls'), where('status', 'in', ['open', 'claimed']))
+    return onSnapshot(
+      q,
+      (snap) =>
+        callback(
+          rows(snap)
+            .map(hydrate)
+            .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))
+        ),
+      (err) => console.warn('calls onSnapshot error:', err)
+    )
+  }
+
   if (key === 'tables') {
     return onSnapshot(
       col('tables'),
@@ -589,6 +610,123 @@ export async function freeTable(tableNumber) {
 // ---------------------------------------------------------------------------
 // Menu & inventory
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Calling a waiter
+//
+// The oldest problem in a dining room: catching somebody's eye. A guest taps
+// once and every floor device lights up.
+//
+// The shape that matters is the two steps. A call that anybody can clear is a
+// call three people answer or nobody does - whoever is nearest assumes
+// somebody closer has gone. So a waiter CLAIMS it first, their name appears
+// on every other screen, and only then do they mark it done. The floor can
+// see "Sandy is going to table 9", which is the whole difference between this
+// being useful and being noise.
+// ---------------------------------------------------------------------------
+
+/**
+ * A guest asks for somebody.
+ *
+ * Refuses a second open call for the same table rather than stacking them up:
+ * a table that taps five times has not become five times more urgent, and a
+ * floor screen with five rows for table 9 is worse than one.
+ */
+export async function callWaiter({ tableNumber, sessionId, reason = null }) {
+  if (!db) throw new Error('Firebase is not configured.')
+
+  const table = String(tableNumber ?? '').trim()
+  if (!table) throw new Error('No table to call from.')
+  if (!sessionId) throw new Error('Only a seated table can call a waiter.')
+
+  const open = await getDocs(
+    query(
+      col('calls'),
+      where('table_number', '==', table),
+      where('status', 'in', ['open', 'claimed'])
+    )
+  )
+  if (!open.empty) {
+    const existing = open.docs[0]
+    return { id: existing.id, alreadyOpen: true, ...existing.data() }
+  }
+
+  const created = await addDoc(col('calls'), {
+    table_number: table,
+    session_id: sessionId,
+    // One tap is the whole feature; a reason is a bonus that saves a trip.
+    // Never required, because requiring it turns one tap into two at the
+    // moment somebody wants help.
+    reason: reason || null,
+    status: 'open',
+    claimed_by: null,
+    claimed_at: null,
+    done_at: null,
+    // The server's clock. How long a call waited is the number this feature
+    // is judged on, so it cannot come from a guest's phone.
+    created_at: serverTimestamp(),
+  })
+
+  return { id: created.id, alreadyOpen: false }
+}
+
+/**
+ * "I'll go."
+ *
+ * A transaction, because two waiters tapping at the same moment is the normal
+ * case rather than the edge case - that is what a flashing screen in front of
+ * five people produces. The second one is told who got there first instead of
+ * silently overwriting them.
+ */
+export async function claimCall(callId, staff) {
+  if (!db) throw new Error('Firebase is not configured.')
+
+  const ref = rec('calls', callId)
+
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw new Error('That call has gone.')
+
+    const data = snap.data()
+    if (data.status === 'done') throw new Error('That call has already been dealt with.')
+    if (data.status === 'claimed' && data.claimed_by?.id !== staff?.id) {
+      throw new Error(`${data.claimed_by?.name ?? 'Somebody else'} is already going.`)
+    }
+
+    tx.update(ref, {
+      status: 'claimed',
+      claimed_by: staff ? { id: staff.id, name: staff.name, role: staff.role } : null,
+      claimed_at: serverTimestamp(),
+    })
+
+    return { id: callId }
+  })
+}
+
+/** Let go of a call without attending it - picked it up by mistake, or got pulled away. */
+export async function releaseCall(callId) {
+  if (!db) throw new Error('Firebase is not configured.')
+  await updateDoc(rec('calls', callId), {
+    status: 'open',
+    claimed_by: null,
+    claimed_at: null,
+  })
+}
+
+/**
+ * Attended.
+ *
+ * Marked done rather than deleted, and that is deliberate: how long calls
+ * waited, per shift, is the number an owner will look at every morning. It
+ * cannot be recovered from rows that were thrown away.
+ */
+export async function completeCall(callId) {
+  if (!db) throw new Error('Firebase is not configured.')
+  await updateDoc(rec('calls', callId), {
+    status: 'done',
+    done_at: serverTimestamp(),
+  })
+}
 
 export async function addMenuItem(item) {
   const name = String(item.name || '').trim()

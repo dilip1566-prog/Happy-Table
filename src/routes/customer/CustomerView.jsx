@@ -8,6 +8,7 @@ import { useMyOrders } from '../../hooks/useActiveOrders'
 import { useCategories, useRestaurant } from '../../tenant/context'
 import { formatMoney } from '../../lib/format'
 import { Banner, Button, Sheet, Spinner, inputClass } from '../../components/ui'
+import { CallWaiter } from './CallWaiter'
 import DishCard from './DishCard'
 import CartSheet from './CartSheet'
 import OrderTracker from './OrderTracker'
@@ -406,6 +407,13 @@ export default function CustomerView() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Only for a guest who has redeemed a code. A QR sticker is readable
+          from the pavement, so a browse-only visitor who could ring the bell
+          is a bell rung by people who are not in the building. */}
+      {!browsing && sessionId && (
+        <CallWaiter tableNumber={tableId} sessionId={sessionId} />
       )}
 
       {browsing && (

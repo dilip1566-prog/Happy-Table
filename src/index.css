@@ -198,6 +198,31 @@ button,
   animation: pulse-ring 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* A table that has been waiting. Slower and shallower than ring-live: this
+   sits at the top of the floor plan for as long as nobody has picked the
+   call up, and anything sharper becomes something people learn to ignore. */
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+.pulse-soft {
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+
+/* Somebody who has asked not to be moved is asking for a reason. Both of
+   these are decoration; the colour and the words carry the meaning. */
+@media (prefers-reduced-motion: reduce) {
+  .ring-live,
+  .pulse-soft {
+    animation: none;
+  }
+}
+
 @keyframes rise {
   from {
     opacity: 0;

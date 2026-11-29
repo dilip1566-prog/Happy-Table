@@ -71,6 +71,14 @@ export const findSessionByCode = backend.findSessionByCode
 export const suggestAccessCode = backend.suggestAccessCode ?? (() => '')
 export const suggestAccessCodes = backend.suggestAccessCodes ?? (() => [])
 export const rejectTable = backend.rejectTable
+// --- calling a waiter -------------------------------------------------------
+// Two steps on purpose: a waiter claims a call before attending it, so the
+// floor can see who is going. See callWaiter in firestoreAdapter for why.
+export const callWaiter = backend.callWaiter ?? (async () => {})
+export const claimCall = backend.claimCall ?? (async () => {})
+export const releaseCall = backend.releaseCall ?? (async () => {})
+export const completeCall = backend.completeCall ?? (async () => {})
+
 export const addMenuItem = backend.addMenuItem
 export const setItemSoldOut = backend.setItemSoldOut
 export const submitOrder = backend.submitOrder
