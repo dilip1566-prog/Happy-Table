@@ -42,7 +42,11 @@ export function CallsStrip({ calls, canAttend }) {
       // somebody waiting.
       aria-live="polite"
       aria-label="Tables waiting for a waiter"
-      className="space-y-2"
+      // Boxes side by side rather than one full-width row each. Four calls
+      // stacked pushed the dining room off the bottom of a tablet, which is
+      // the one thing on this screen somebody always needs to see. Three
+      // across on a laptop, two on a tablet, one on a phone.
+      className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3"
     >
       {calls.map((call) => (
         <CallRow key={call.id} call={call} canAttend={canAttend} />
@@ -88,7 +92,7 @@ function CallRow({ call, canAttend }) {
 
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-4 gap-y-2 rounded-card border px-4 py-3 ${tone} ${
+      className={`flex items-center gap-3 rounded-card border px-4 py-3 ${tone} ${
         !claimed && level !== 'fresh' ? 'pulse-soft' : ''
       }`}
     >

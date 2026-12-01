@@ -149,11 +149,6 @@ export default function ManagerDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* First thing on the floor plan. A guest who has tapped the
-          button is already waiting, and everything else on this screen
-          is a state rather than a person. */}
-      <CallsStrip calls={calls} canAttend={can('floor.view')} />
-
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <Stat label="Waiting" value={pending.length} tone={pending.length ? 'new' : undefined} />
         <Stat label="Occupied" value={occupied.length} tone="fire" />
@@ -171,6 +166,11 @@ export default function ManagerDashboard() {
         </Banner>
       )}
       {done && <Banner tone="good">{done}</Banner>}
+
+      {/* Between the counts and the room, which is where somebody's eye goes
+          next: the numbers say what the floor is doing, this says who is
+          waiting on it, and the tables below are where they are sitting. */}
+      <CallsStrip calls={calls} canAttend={can('floor.view')} />
 
       <section>
         <SectionTitle
