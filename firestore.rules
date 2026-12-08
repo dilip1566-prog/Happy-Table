@@ -162,6 +162,21 @@ service cloud.firestore {
         allow delete: if false;                    // cancel, do not erase
       }
 
+      // --- private: the operator's own notes on a restaurant -----------------
+      //
+      // The record above is public, and has to be - a guest resolves a
+      // subdomain before signing in to anything. So an owner's mobile number
+      // cannot live on it. This is where it goes instead.
+      //
+      // Platform admin only, for read as well as write. Not the restaurant's
+      // own owner: this is our contact book, not theirs, and it is the sort
+      // of document that quietly acquires a note about a difficult
+      // conversation. Nothing here is ever sent to a guest or a staff
+      // member's screen.
+      match /private/{docId} {
+        allow read, write: if isPlatformAdmin();
+      }
+
       // --- calls: a table asking for somebody ---------------------------------
       //
       // A guest taps once and every floor device lights up. The document

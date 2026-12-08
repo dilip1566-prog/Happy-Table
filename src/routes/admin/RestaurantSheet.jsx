@@ -6,7 +6,9 @@ import {
   recordMenuDeclaration,
   deleteMenuItemFromRestaurant,
   fetchRestaurantMenu,
+  fetchRestaurantContact,
   fetchRestaurantStaff,
+  saveRestaurantContact,
   sendPasswordReset,
   updateRestaurant,
 } from '../../data'
@@ -42,13 +44,24 @@ const STATUSES = [
 /**
  * One restaurant, opened from its card.
  *
- * Two tabs because there are two reasons to be here, and they want different
- * amounts of room: checking or changing the account, and working on the menu.
- * The menu is the one people come back to, so it is the tab that gets the
- * full width and the scroll.
+ * Opens on the account, not the menu.
+ *
+ * It used to open on the menu, on the reasoning that the menu is what people
+ * come back to. That was wrong about who uses this screen. The operator
+ * clicks Manage to look at a restaurant - who they are, whether they are
+ * live - and is met instead by two hundred of somebody else's dishes, which
+ * answers a question nobody asked. The menu is still a tab away, and the
+ * restaurant edits its own anyway.
  */
 export default function RestaurantSheet({ restaurant, onClose, onChanged }) {
-  const [tab, setTab] = useState('menu')
+  const [tab, setTab] = useState('account')
+  // Menu and Team are folded away until asked for.
+  //
+  // Not deleted, and the distinction matters: the Menu tab here is still the
+  // only bulk import anywhere in the app, so a restaurant with two hundred
+  // dishes has no other way in until that lives on their own screen. Once it
+  // does, this can go.
+  const [advanced, setAdvanced] = useState(false)
 
   return (
     <Sheet
@@ -56,26 +69,41 @@ export default function RestaurantSheet({ restaurant, onClose, onChanged }) {
       onClose={onClose}
       width="max-w-3xl"
     >
-      <div className="mb-5 flex gap-1 rounded-control border border-line bg-sunken p-1">
-        <TabButton active={tab === 'menu'} onClick={() => setTab('menu')}>
-          Menu
-        </TabButton>
-        <TabButton active={tab === 'staff'} onClick={() => setTab('staff')}>
-          Team & Logins
-        </TabButton>
-        <TabButton active={tab === 'account'} onClick={() => setTab('account')}>
-          Account
-        </TabButton>
-      </div>
+      {advanced && (
+        <div className="mb-5 flex gap-1 rounded-control border border-line bg-sunken p-1">
+          <TabButton active={tab === 'account'} onClick={() => setTab('account')}>
+            Details
+          </TabButton>
+          <TabButton active={tab === 'staff'} onClick={() => setTab('staff')}>
+            Team & Logins
+          </TabButton>
+          <TabButton active={tab === 'menu'} onClick={() => setTab('menu')}>
+            Menu
+          </TabButton>
+        </div>
+      )}
 
-      {tab === 'menu' && (
+      {tab === 'menu' && advanced && (
         <MenuManager restaurant={restaurant} onChanged={onChanged} />
       )}
-      {tab === 'staff' && (
+      {tab === 'staff' && advanced && (
         <StaffManager restaurant={restaurant} onChanged={onChanged} />
       )}
-      {tab === 'account' && (
+      {(tab === 'account' || !advanced) && (
         <AccountPanel restaurant={restaurant} onChanged={onChanged} />
+      )}
+
+      {/* Quiet, at the bottom, and off by default. The restaurant runs its
+          own menu and its own team; the operator is here to know who they
+          are. These are for the occasions that goes wrong. */}
+      {!advanced && (
+        <button
+          type="button"
+          onClick={() => setAdvanced(true)}
+          className="mt-7 block w-full border-t border-line pt-4 text-center text-[12px] text-ink-faint transition-colors hover:text-ink"
+        >
+          Their menu and team &rarr;
+        </button>
       )}
     </Sheet>
   )
@@ -567,9 +595,41 @@ function AccountPanel({ restaurant, onChanged }) {
     customDomain: restaurant.customDomain ?? '',
     status: restaurant.status ?? 'active',
   })
+  // Who they are, from the private record. Two sources on one form because
+  // they are one thing to the person filling it in - the name goes on a
+  // guest's phone, the phone number goes nowhere near it, and nobody using
+  // this screen should have to think about which is which.
+  const [contact, setContact] = useState({
+    ownerName: '',
+    email: '',
+    phone: '',
+    notes: '',
+  })
+  const [loadingContact, setLoadingContact] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    fetchRestaurantContact(restaurant.id)
+      .then((found) => {
+        if (alive) setContact(found)
+      })
+      .catch((err) => {
+        // Said out loud rather than swallowed. This used to fall through to
+        // an empty card, so a refused read and a restaurant we hold no
+        // details for looked exactly the same - and the first of those is a
+        // thing to fix, not a thing to shrug at.
+        if (alive) setError(err)
+      })
+      .finally(() => {
+        if (alive) setLoadingContact(false)
+      })
+    return () => {
+      alive = false
+    } // STRICT UNMOUNT
+  }, [restaurant.id])
 
   const set = (field) => (event) => {
     setError(null)
@@ -577,12 +637,22 @@ function AccountPanel({ restaurant, onChanged }) {
     setForm((f) => ({ ...f, [field]: event.target.value }))
   }
 
+  const setContactField = (field) => (event) => {
+    setError(null)
+    setSaved(false)
+    setContact((c) => ({ ...c, [field]: event.target.value }))
+  }
+
   const save = async (event) => {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
+      // The public record first. If the private one fails, the visible part
+      // of the change has still landed and the error says what is missing -
+      // better than a half-save that looks like no save.
       await updateRestaurant(restaurant.id, form)
+      await saveRestaurantContact(restaurant.id, contact)
       setSaved(true)
       onChanged?.()
     } catch (err) {
@@ -618,7 +688,63 @@ function AccountPanel({ restaurant, onChanged }) {
 
       <form onSubmit={save} className="space-y-4 border-t border-line pt-6" noValidate>
         <h4 className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-faint">
-          Details
+          Who they are
+        </h4>
+
+        <Field label="Owner's name">
+          <input
+            value={contact.ownerName}
+            onChange={setContactField('ownerName')}
+            placeholder={loadingContact ? 'Loading…' : 'e.g. Rakesh Patel'}
+            autoCapitalize="words"
+            className={inputClass}
+          />
+        </Field>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Email">
+            <input
+              type="email"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck="false"
+              value={contact.email}
+              onChange={setContactField('email')}
+              placeholder="them@theirrestaurant.co.uk"
+              className={inputClass}
+            />
+          </Field>
+
+          <Field label="Phone">
+            <input
+              type="tel"
+              inputMode="tel"
+              value={contact.phone}
+              onChange={setContactField('phone')}
+              placeholder="07700 900123"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+
+        <Field label="Notes" hint="Anything you want to remember about them">
+          <textarea
+            rows={2}
+            value={contact.notes}
+            onChange={setContactField('notes')}
+            placeholder="Opens Tuesdays. Prefers a call to an email."
+            className={`${inputClass} min-h-[64px] resize-y py-2.5`}
+          />
+        </Field>
+
+        <p className="text-[12px] leading-relaxed text-ink-faint">
+          These four are yours alone. They are stored apart from the
+          restaurant&rsquo;s public record, so nothing here reaches a guest or
+          a staff screen.
+        </p>
+
+        <h4 className="border-t border-line pt-5 text-[11px] font-bold uppercase tracking-[0.1em] text-ink-faint">
+          The restaurant
         </h4>
 
         <Field label="Name">
@@ -672,14 +798,28 @@ function AccountPanel({ restaurant, onChanged }) {
           </select>
         </Field>
 
-        <Banner tone="bad" onDismiss={() => setError(null)}>
-          {error}
-        </Banner>
-        {saved && <Banner tone="good">Saved.</Banner>}
+        {/* Stuck to the bottom of the scroll, not sitting at the end of it.
+            This panel is taller than the sheet, so Save used to be below the
+            fold with the quick links, the QR line and five fields above it.
+            From the outside that looks like a form you are not allowed to
+            change rather than one whose button you have not reached.
 
-        <Button type="submit" disabled={busy}>
-          {busy ? 'Saving…' : 'Save changes'}
-        </Button>
+            The banners travel with it, and that is the second half of the
+            same lesson. They used to sit at the end of the form - which is
+            BELOW the sticky button - so pressing Save and being refused
+            looked identical to pressing Save and nothing happening. Twice
+            now, on two screens, the thing that was broken was that nobody
+            could read the explanation. */}
+        <div className="sticky bottom-0 -mx-5 space-y-2 border-t border-line bg-canvas/95 px-5 py-3 backdrop-blur">
+          <Banner tone="bad" onDismiss={() => setError(null)}>
+            {error}
+          </Banner>
+          {saved && <Banner tone="good">Saved.</Banner>}
+
+          <Button type="submit" full disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </Button>
+        </div>
       </form>
 
       <section className="border-t border-line pt-6">

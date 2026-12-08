@@ -15,7 +15,7 @@ import { PasswordField } from '../../components/PasswordField'
  * password three times.
  */
 export default function SuperAdminLogin() {
-  const { admin, signIn } = useAdmin()
+  const { admin, signIn, signedOutElsewhere, dismissSignedOut } = useAdmin()
   const [form, setForm] = useState({ email: '', password: '' })
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
@@ -73,6 +73,20 @@ export default function SuperAdminLogin() {
             Operator console
           </p>
         </div>
+
+          {/* Said out loud, because the alternative is what used to happen:
+              the screen kept showing a name, every save came back "Missing
+              or insufficient permissions", and nobody could tell those two
+              facts were the same fact. A browser holds one Firebase sign-in
+              across all its tabs, so signing in - or failing to - anywhere
+              else ends this one. */}
+          {signedOutElsewhere && (
+            <Banner tone="bad" onDismiss={dismissSignedOut}>
+              You were signed out, because somebody signed in on another tab
+              or window of this browser. Only one account at a time, per
+              browser. Sign in again to carry on.
+            </Banner>
+          )}
 
         <form onSubmit={submit} className="space-y-4" noValidate>
           <Field

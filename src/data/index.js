@@ -37,6 +37,12 @@ export const listRestaurants = backend.listRestaurants
 export const signInPlatformAdmin = backend.signInPlatformAdmin
 export const signOutPlatformAdmin = backend.signOutPlatformAdmin ?? (async () => {})
 export const createRestaurant = backend.createRestaurant
+// Who the restaurant is, kept out of the public record. See
+// saveRestaurantContact in firestoreAdapter for why these are separate.
+export const fetchRestaurantContact =
+  backend.fetchRestaurantContact ?? (async () => ({ ownerName: '', email: '', phone: '', notes: '' }))
+export const saveRestaurantContact = backend.saveRestaurantContact ?? (async () => {})
+
 export const updateRestaurant = backend.updateRestaurant
 export const assignRestaurantOwner = backend.assignRestaurantOwner ?? null
 export const fetchRestaurantMenu = backend.fetchRestaurantMenu
@@ -88,6 +94,13 @@ export const markTableCleared = backend.markTableCleared
 export const freeTable = backend.freeTable
 
 // --- staff & access ---------------------------------------------------------
+/**
+ * Firebase's own view of who is signed in, which the screens follow rather
+ * than assume. See watchAuthUser in firestoreAdapter for the failure this
+ * exists to prevent.
+ */
+export const watchAuthUser = backend.watchAuthUser ?? (() => () => {})
+
 export const signInWithEmail = backend.signInWithEmail
 export const addStaff = backend.addStaff
 

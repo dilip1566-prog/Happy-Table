@@ -214,11 +214,29 @@ button,
   animation: pulse-soft 1.8s ease-in-out infinite;
 }
 
+/* A slow band of light crossing a dark block. Eight seconds, barely there,
+   and the point is peripheral: it catches the eye of somebody scrolling past
+   without ever asking to be looked at. Anything faster becomes a thing people
+   learn to ignore. */
+@keyframes sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(320%) skewX(-18deg);
+  }
+}
+.sheen {
+  animation: sheen 8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* Somebody who has asked not to be moved is asking for a reason. Both of
    these are decoration; the colour and the words carry the meaning. */
 @media (prefers-reduced-motion: reduce) {
   .ring-live,
-  .pulse-soft {
+  .pulse-soft,
+  .sheen {
     animation: none;
   }
 }

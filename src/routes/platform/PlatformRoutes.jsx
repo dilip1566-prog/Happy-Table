@@ -2,7 +2,6 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AdminProvider } from '../../admin/AdminProvider'
 import { RequireAdmin } from '../../admin/AdminGuard'
 import HappyTableLanding from '../business/HappyTableLanding'
-import DemoPage from '../business/DemoPage'
 import ResetPassword from '../ResetPassword'
 import SuperAdmin from '../admin/SuperAdmin'
 import SuperAdminLogin from '../admin/SuperAdminLogin'
@@ -25,8 +24,10 @@ export default function PlatformRoutes() {
   return (
     <AdminProvider>
       <Routes>
+        {/* The walkthrough used to live at /demo. It is a section of
+            the landing page now, so an old link lands on the catch-all
+            below and goes home rather than nowhere. */}
         <Route path="/" element={<HappyTableLanding />} />
-        <Route path="/demo" element={<DemoPage />} />
 
         {/* Public: the sign-in screen itself cannot be behind the guard, or
             there would be no way through it. */}

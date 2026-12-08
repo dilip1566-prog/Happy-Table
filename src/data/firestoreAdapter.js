@@ -23,6 +23,7 @@
 import { deleteApp, initializeApp } from 'firebase/app'
 import {
   confirmPasswordReset,
+  onAuthStateChanged,
   createUserWithEmailAndPassword,
   getAuth,
   sendPasswordResetEmail,
@@ -823,6 +824,38 @@ export async function fetchSessionsByStatus(status = 'active') {
  * staff of this restaurant, however valid their password — that is what
  * stops one restaurant's manager signing into another's floor.
  */
+/**
+ * Tell me when Firebase's idea of who is signed in changes.
+ *
+ * ===========================================================================
+ * WHY ANY SCREEN NEEDS THIS
+ * ===========================================================================
+ *
+ * A browser holds ONE Firebase sign-in per project, shared by every tab.
+ * This app remembers who you are per tab, in sessionStorage. Those two can
+ * disagree, and when they do the screen is the one that is wrong.
+ *
+ * The way it actually happened: the operator was signed in to the console in
+ * one tab. In another tab somebody tried a staff login, Firebase accepted
+ * the password, the staff check failed, and the app called signOut - which
+ * signed out the whole browser, console included. The console tab went on
+ * showing the operator's name and every save came back "Missing or
+ * insufficient permissions", because Firestore could see what the screen
+ * could not: nobody was signed in at all.
+ *
+ * A screen that claims you are signed in when you are not is worse than one
+ * that logs you out, because the second kind tells you what to do about it.
+ * So the providers subscribe to this and clear themselves when Firebase
+ * clears.
+ *
+ * Returns an unsubscribe function, and a no-op one when Firebase is not
+ * configured, so callers never have to check.
+ */
+export function watchAuthUser(callback) {
+  if (!auth) return () => {}
+  return onAuthStateChanged(auth, (user) => callback(user ?? null))
+}
+
 export async function signInWithEmail(identifier, secret) {
   if (!auth) throw new Error('Firebase is not configured.')
   const typed = String(identifier ?? '').trim()
@@ -905,7 +938,25 @@ async function finishSignIn(address, password, refused) {
   }
 
   const uid = credential.user.uid
-  const snap = await getDoc(doc(root(), 'staff', uid))
+  // Wrapped, and it has to be.
+  //
+  // The rule on a staff document is isStaff(rid) - which is itself "does a
+  // staff document exist for you here". So somebody with a perfectly good
+  // password who does not work at THIS restaurant does not get a document
+  // back saying no; the read is refused outright, and an unguarded getDoc
+  // put "Missing or insufficient permissions" in front of them. Correct
+  // behaviour, database wording, and no help to anybody.
+  //
+  // The two cases - no document, and not allowed to look - mean the same
+  // thing to the person standing there, and are answered the same way.
+  let snap
+  try {
+    snap = await getDoc(doc(root(), 'staff', uid))
+  } catch {
+    await signOut(auth)
+    throw new Error(refused)
+  }
+
   if (!snap.exists() || snap.data().isActive !== true) {
     await signOut(auth)
     throw new Error(refused)
@@ -1766,6 +1817,19 @@ export async function createRestaurant({
         createdAt: serverTimestamp(),
       },
     },
+    // Who the restaurant actually is, kept where the whole internet cannot
+    // read it. See saveRestaurantContact for why this is not a few more
+    // fields on the record above.
+    {
+      ref: doc(rootOf(slug), 'private', 'contact'),
+      data: {
+        ownerName: String(ownerName ?? '').trim(),
+        email: address,
+        phone: '',
+        notes: '',
+        updatedAt: serverTimestamp(),
+      },
+    },
     { ref: doc(rootOf(slug), 'config', 'inventory'), data: { sold_out_items: [] } },
     {
       ref: doc(rootOf(slug), 'config', 'access'),
@@ -1822,6 +1886,65 @@ export async function createRestaurant({
  * address on every printed QR code, so changing it is a migration, not an
  * edit.
  */
+/**
+ * The restaurant's contact details, for the operator's eyes only.
+ *
+ * ===========================================================================
+ * WHY THIS IS NOT JUST MORE FIELDS ON THE RESTAURANT RECORD
+ * ===========================================================================
+ *
+ * restaurants/{rid} is readable by the entire internet, and has to be: a
+ * guest's phone resolves a subdomain to that record before anybody has
+ * signed in to anything, so no rule can narrow it. Everything on it is
+ * published - the name, the tagline, the categories.
+ *
+ * An owner's mobile number is not a presentation field. It goes here, under
+ * private/, which only a platform admin can read, and it is the difference
+ * between keeping a contact book and publishing one.
+ *
+ * If you ever find yourself adding a field to the restaurant record, ask
+ * whether you would be content to see it on a web page. If not, it belongs
+ * in this document.
+ */
+export async function fetchRestaurantContact(restaurantId) {
+  if (!db) throw new Error('Firebase is not configured.')
+  const snap = await getDoc(doc(rootOf(restaurantId), 'private', 'contact'))
+  const data = snap.exists() ? snap.data() : {}
+  return {
+    ownerName: data.ownerName ?? '',
+    email: data.email ?? '',
+    phone: data.phone ?? '',
+    notes: data.notes ?? '',
+  }
+}
+
+export async function saveRestaurantContact(restaurantId, changes = {}) {
+  if (!db) throw new Error('Firebase is not configured.')
+
+  const email = String(changes.email ?? '').trim()
+  if (email && !isValidEmail(normaliseEmail(email))) {
+    throw new Error('Enter a valid email address.')
+  }
+
+  // Merged, not replaced: this document is written from two places - here
+  // and provisioning - and a full overwrite from either would silently drop
+  // whatever the other had put in it.
+  await setDoc(
+    doc(rootOf(restaurantId), 'private', 'contact'),
+    {
+      ownerName: String(changes.ownerName ?? '').trim(),
+      email: email ? normaliseEmail(email) : '',
+      // Deliberately not validated beyond trimming. Phone numbers come with
+      // spaces, brackets, +44 and extensions, and a regex that refuses a real
+      // number somebody is holding in their hand is worse than no check.
+      phone: String(changes.phone ?? '').trim(),
+      notes: String(changes.notes ?? '').trim(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  )
+}
+
 export async function updateRestaurant(restaurantId, changes = {}) {
   if (!db) throw new Error('Firebase is not configured.')
 

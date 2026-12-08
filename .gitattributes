@@ -24,3 +24,6 @@
 *.otf  -text
 *.zip  -text
 *.xlsx -text
+*.mp4  -text
+*.webm -text
+*.mov  -text

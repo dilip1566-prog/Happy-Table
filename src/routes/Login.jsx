@@ -87,7 +87,7 @@ export default function Login() {
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const { signIn, user, can, ready } = useAuth()
+  const { signIn, user, can, ready, signedOutElsewhere, dismissSignedOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -155,6 +155,20 @@ export default function Login() {
             Staff sign in
           </p>
         </div>
+
+          {/* Said out loud, because the alternative is what used to happen:
+              the screen kept showing a name, every save came back "Missing
+              or insufficient permissions", and nobody could tell those two
+              facts were the same fact. A browser holds one Firebase sign-in
+              across all its tabs, so signing in - or failing to - anywhere
+              else ends this one. */}
+          {signedOutElsewhere && (
+            <Banner tone="bad" onDismiss={dismissSignedOut}>
+              You were signed out, because somebody signed in on another tab
+              or window of this browser. Only one account at a time, per
+              browser. Sign in again to carry on.
+            </Banner>
+          )}
 
         <form onSubmit={submit} className="space-y-4" noValidate>
           <Field

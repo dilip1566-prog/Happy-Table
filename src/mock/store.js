@@ -1701,3 +1701,41 @@ export async function completeCall(callId) {
   call.done_at = new Date()
   emit('calls')
 }
+
+
+/**
+ * Contact details, demo stand-in. Held in the registry entry rather than a
+ * separate collection; there is no security boundary to model here.
+ */
+export async function fetchRestaurantContact(restaurantId) {
+  await wait(120)
+  const tenant = tenantDef(restaurantId)
+  const contact = tenant?.contact ?? {}
+  return {
+    ownerName: contact.ownerName ?? tenant?.ownerName ?? '',
+    email: contact.email ?? tenant?.ownerEmail ?? '',
+    phone: contact.phone ?? '',
+    notes: contact.notes ?? '',
+  }
+}
+
+export async function saveRestaurantContact(restaurantId, changes = {}) {
+  await wait(140)
+  const tenant = tenantDef(restaurantId)
+  if (!tenant) throw new Error('No such restaurant.')
+  tenant.contact = {
+    ownerName: String(changes.ownerName ?? '').trim(),
+    email: String(changes.email ?? '').trim(),
+    phone: String(changes.phone ?? '').trim(),
+    notes: String(changes.notes ?? '').trim(),
+  }
+}
+
+
+/**
+ * There is no Firebase here, so there is nothing to fall out of step with.
+ * Present so the providers can subscribe unconditionally.
+ */
+export function watchAuthUser() {
+  return () => {}
+}

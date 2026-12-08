@@ -18,6 +18,13 @@ export default function HappyTableLanding() {
       <SiteHeader />
 
       <main className="relative">
+        {/* The video first, above the headline.
+            Somebody landing here has one question - what is this - and three
+            minutes of it answers that better than any sentence we could
+            write. The words still do their job underneath, for the people
+            who would rather read than watch. */}
+        <OwnerBanner />
+        <DemoVideo />
         <Hero setActivePreview={setActivePreview} />
         <InteractivePreview active={activePreview} setActive={setActivePreview} />
         <StatsBar />
@@ -36,10 +43,301 @@ export default function HappyTableLanding() {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Owner banner                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The offer, first thing, in the one place a restaurant owner cannot miss it.
+ *
+ * It leads on the welcome rather than the price, because the fear an owner
+ * brings to this page is not "what does it cost" - it is "is this the thing
+ * that turns my dining room into a vending machine". The answer is no, and
+ * saying so before the money is said is what earns the next ten seconds.
+ *
+ * The three facts underneath are the three objections, in the order they are
+ * raised: what if it does not suit us (free month), what does it cost (£59),
+ * and what am I tied into (nothing).
+ */
+function OwnerBanner() {
+  return (
+    <section className="mx-auto mt-6 max-w-5xl px-5 sm:mt-8">
+      {/* ===================================================================
+          The palette is the video's own, sampled out of the opening frame:
+          #11302B ink-green, #15C9A0 teal, #EDE75B highlighter yellow,
+          #F8F5EC paper.
+
+          It was orange on orange before. The whole page is built on an orange
+          accent, so an orange banner sat on an orange-tinted page and read as
+          part of the furniture - the one thing that most needed to stand out
+          was the one thing camouflaged. Deep green against that orange is a
+          near-complement, so it separates on its own without shouting, and it
+          makes the banner and the video underneath look like one designed
+          object rather than two.
+
+          What gives it presence rather than just colour: the dot grid from
+          the video's own paper, a lit top edge, two colour blooms, and one
+          slow band of light. Each is quiet; together they stop it reading as
+          a flat rectangle of type.
+          =================================================================== */}
+      <div className="relative isolate overflow-hidden rounded-card bg-[#11302B] shadow-float ring-1 ring-[#15C9A0]/30">
+        {/* The paper texture the video is printed on. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-[0.16]"
+          style={{
+            backgroundImage: 'radial-gradient(#F8F5EC 1px, transparent 1px)',
+            backgroundSize: '22px 22px',
+          }}
+        />
+
+        {/* A lit top edge. One pixel, and it is most of the difference
+            between a coloured box and something that looks lit. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#15C9A0]/70 to-transparent"
+        />
+
+        {/* Teal bloom from the top-left, the wash the video opens on... */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -left-28 -top-32 size-80 rounded-full bg-[#15C9A0]/25 blur-3xl"
+        />
+        {/* ...and a warm one opposite, so the block has a direction to it. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -bottom-36 -right-28 size-80 rounded-full bg-[#EDE75B]/12 blur-3xl"
+        />
+
+        {/* The slow band of light. */}
+        <span
+          aria-hidden
+          className="sheen pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-[#F8F5EC]/[0.07] to-transparent"
+        />
+
+        <div className="relative flex flex-col items-center gap-6 px-5 py-7 text-center md:flex-row md:justify-between md:gap-10 md:px-9 md:py-8 md:text-left">
+          <div className="min-w-0">
+            <p className="flex items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[#15C9A0] md:justify-start">
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#15C9A0] opacity-70" />
+                <span className="relative inline-flex size-2 rounded-full bg-[#15C9A0]" />
+              </span>
+              For restaurant owners
+            </p>
+
+            {/* "welcome" carries the highlighter, the same trick the video
+                plays on "The end of waiting." - one word marked by hand,
+                which is what makes a flat block of type look drawn rather
+                than typed. */}
+            <p className="mt-2.5 font-display text-[30px] leading-[1.1] text-[#F8F5EC] sm:text-[38px] lg:text-[44px]">
+              Keep the warm, human{' '}
+              <span className="relative inline-block">
+                {/* The whole word, not the bottom half of it. It used to
+                    stop at 46% from the top, which left the upper half of
+                    dark-green lettering sitting on dark-green background -
+                    invisible. A highlighter marks a word; it does not
+                    underline it. */}
+                <span
+                  aria-hidden
+                  className="absolute inset-x-[-9px] -bottom-[3px] -top-[2px] -rotate-[0.8deg] rounded-[3px] bg-[#EDE75B] shadow-[0_0_28px_rgba(237,231,91,0.35)]"
+                />
+                <span className="relative text-[#11302B]">welcome</span>
+              </span>
+              .
+            </p>
+
+            <p className="mt-3 max-w-md text-[14.5px] leading-relaxed text-[#F8F5EC]/70 md:text-[15.5px]">
+              Your waiter still greets the table. Everything after that just
+              stops being a wait.
+            </p>
+          </div>
+
+          {/* Two facts and a door. The facts are the two objections an owner
+              raises first - what if it does not suit us, and what am I tied
+              into - and the button is there because a banner that answers
+              both and then offers nothing to do is a dead end.
+
+              No monthly figure here on purpose. The price lives in the
+              pricing section, said once, where somebody has read enough to
+              judge it - and one number in two places is one number that goes
+              out of date in one of them. */}
+          <div className="flex w-full shrink-0 flex-col items-stretch gap-3 md:w-auto">
+            <div className="flex flex-wrap justify-center gap-2.5 md:justify-end">
+              <span className="rounded-control bg-[#15C9A0] px-4 py-2.5 text-center shadow-[0_0_30px_rgba(21,201,160,0.25)]">
+                <span className="block font-display text-[19px] leading-none text-[#06231B]">
+                  First month
+                </span>
+                <span className="mt-1 block text-[12px] font-bold uppercase tracking-wider text-[#06231B]/70">
+                  Free
+                </span>
+              </span>
+
+              <span className="rounded-control bg-[#F8F5EC]/[0.07] px-4 py-2.5 text-center ring-1 ring-[#F8F5EC]/20">
+                <span className="block font-display text-[19px] leading-none text-[#F8F5EC]">
+                  No contract
+                </span>
+                <span className="mt-1 block text-[12px] font-bold uppercase tracking-wider text-[#F8F5EC]/60">
+                  Cancel any time
+                </span>
+              </span>
+            </div>
+
+            <a
+              href={`mailto:hello@${PRIMARY_DOMAIN}?subject=Request%20a%20Pilot`}
+              className="group inline-flex items-center justify-center gap-2 rounded-control bg-[#EDE75B] px-5 py-3 text-[14px] font-bold text-[#11302B] shadow-raise transition-all hover:bg-[#F5F07A] active:scale-[0.98]"
+            >
+              Start your free month
+              <span
+                aria-hidden
+                className="transition-transform group-hover:translate-x-0.5"
+              >
+                &rarr;
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
+/* Demo video                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The walkthrough, on the page rather than behind a link.
+ *
+ * ===========================================================================
+ * NOTHING IS DOWNLOADED UNTIL SOMEBODY CLICKS
+ * ===========================================================================
+ *
+ * The file is around fifty megabytes. Mounting a <video> with the page means
+ * every visitor pays for it - on a phone, on data, before they have decided
+ * they are interested. Most never press play, and the bandwidth bill arrives
+ * all the same.
+ *
+ * preload="none" is not enough to rely on: browsers treat it as a hint and
+ * some fetch the opening bytes regardless. So the element is not rendered at
+ * all until somebody asks for it, which is the only version of this with no
+ * asterisk. The poster below is plain HTML and costs nothing.
+ *
+ * A still frame from the video would be better than a dark card and is worth
+ * adding: a few tens of kilobytes against fifty megabytes.
+ */
+function DemoVideo() {
+  const [playing, setPlaying] = useState(false)
+
+  return (
+    <section id="demo" className="mx-auto max-w-5xl scroll-mt-20 px-5 pb-6 pt-5 sm:pb-8 sm:pt-7">
+      <div className="relative">
+        {/* Ambient glow behind the frame. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -inset-1 rounded-card bg-gradient-to-b from-accent/20 via-accent/5 to-transparent blur-xl"
+        />
+
+        <div className="relative overflow-hidden rounded-card border border-line-strong bg-surface shadow-float">
+          <div className="relative aspect-video w-full bg-sunken">
+            {playing ? (
+              <video
+                src="/demo/happy-table-demo.mp4"
+                controls
+                // Autoplays only because a click is what brought it here.
+                // Nothing plays on its own at page load, because nothing is
+                // here at page load.
+                autoPlay
+                playsInline
+                preload="none"
+                className="size-full object-cover"
+              >
+                Your browser does not support the video tag.
+              </video>
+            ) : (
+              /* The poster is the video's own opening frame, pulled out with
+                 ffmpeg: 51 KB against 47 MB, so it costs effectively nothing
+                 and it tells somebody what they are about to watch.
+
+                 A scrim sits over it because that frame is nearly white, and
+                 a white play button on a white title card is invisible. The
+                 gradient is heaviest at top and bottom, where the chrome is,
+                 and lightest across the middle, where the artwork is. */
+              <button
+                type="button"
+                onClick={() => setPlaying(true)}
+                aria-label="Play the Happy Table demo video, 3 minutes 38 seconds"
+                className="group relative size-full overflow-hidden"
+              >
+                <img
+                  src="/demo/happy-table-demo-poster.jpg"
+                  alt=""
+                  aria-hidden
+                  className="absolute inset-0 size-full object-cover"
+                  // The only thing fetched before a click, and it is the
+                  // first thing worth seeing, so it is not lazy.
+                  loading="eager"
+                  decoding="async"
+                />
+
+                {/* Light, and only enough to lift the button off the title
+                    card underneath. The poster is the artwork; the job here
+                    is to be legible on it, not to cover it. */}
+                <span
+                  aria-hidden
+                  className="absolute inset-0 bg-black/25 transition-colors group-hover:bg-black/15"
+                />
+
+                {/* Just the triangle. The poster already says Happy Table and
+                    The end of waiting - a caption over the top repeated it in
+                    worse type and sat across the illustration. A play button
+                    on a still frame is the most understood object on the web;
+                    it does not need explaining. */}
+                <span className="relative z-10 flex size-full items-center justify-center">
+                  <span className="relative flex size-[72px] items-center justify-center rounded-full bg-black/55 text-white shadow-float ring-1 ring-white/30 backdrop-blur-sm transition-transform group-hover:scale-105 sm:size-20">
+                    <svg className="ml-1 size-8 sm:size-9" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                    <span className="absolute -inset-1 animate-ping rounded-full border border-white/40 opacity-60" />
+                  </span>
+                </span>
+
+                {/* How long it is, where every video on the internet puts it.
+                    Somebody deciding whether to start a thing wants to know
+                    what they are committing to. */}
+                <span className="absolute bottom-3 right-3 z-10 rounded-[4px] bg-black/70 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-white">
+                  3:38
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-col items-center justify-between gap-2 border-t border-line bg-surface/90 px-5 py-3.5 text-[12.5px] text-ink-soft sm:flex-row">
+            <div className="flex items-center gap-2">
+              <span className="size-2 rounded-full bg-state-ready" />
+              <span className="font-medium text-ink">Full System Walkthrough</span>
+              <span className="text-ink-faint">&bull;</span>
+              <span className="text-ink-faint">Guest Mobile, Floor Command, Real-time KDS</span>
+            </div>
+
+            <a href="#preview" className="font-medium text-accent transition-colors hover:underline">
+              Try Interactive Live Preview &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
 /* Navigation Header                                                          */
 /* -------------------------------------------------------------------------- */
 
-function Wordmark({ size = 'text-[20px]' }) {
+/**
+ * `badge` is off in the header and left on in the footer, which is the only
+ * place it was asked to stay. A prop rather than deleting the markup, so the
+ * footer is untouched and turning it back on anywhere is one word.
+ */
+function Wordmark({ size = 'text-[20px]', badge = true }) {
   return (
     <span className="flex items-center gap-2.5">
       <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-[13px] font-black text-white shadow-raise">
@@ -48,9 +346,11 @@ function Wordmark({ size = 'text-[20px]' }) {
       <span className={`font-display font-medium tracking-tight ${size}`}>
         Happy Table
       </span>
-      <span className="rounded-full border border-accent/30 bg-accent-wash px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
-        2027
-      </span>
+      {badge && (
+        <span className="rounded-full border border-accent/30 bg-accent-wash px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
+          2027
+        </span>
+      )}
     </span>
   )
 }
@@ -59,16 +359,13 @@ function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-line/80 bg-canvas/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
-        <Wordmark />
+        <Wordmark badge={false} />
 
         <nav className="hidden items-center gap-7 text-[13px] font-medium text-ink-soft md:flex">
-          <Link
-            to="/demo"
-            className="flex items-center gap-1.5 font-semibold text-accent transition-colors hover:text-accent-hover"
-          >
-            <span className="size-2 rounded-full bg-accent animate-pulse" />
-            Watch Demo
-          </Link>
+          {/* The Watch Demo link and button used to sit here. The video is
+              now the first thing on the page, above the headline, so a
+              button in the bar pointed at what the visitor is already
+              looking at. */}
           <a href="#preview" className="transition-colors hover:text-ink">
             Interactive System
           </a>
@@ -90,15 +387,6 @@ function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-3">
-          <Link
-            to="/demo"
-            className="inline-flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-wash/60 px-3 py-1.5 text-[12.5px] font-semibold text-accent transition-all hover:bg-accent-wash hover:border-accent"
-          >
-            <svg className="size-3.5" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M8 5v14l11-7z" />
-            </svg>
-            Watch Demo
-          </Link>
           <Link
             to="/admin/login"
             className="rounded-control border border-line-strong bg-raised/80 px-3.5 py-1.5 text-[12.5px] font-semibold text-ink transition-all hover:bg-line hover:border-line-strong"
@@ -147,15 +435,15 @@ function Hero({ setActivePreview }) {
         </p>
 
         <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
-          <Link
-            to="/demo"
+          <a
+            href="#demo"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-control bg-accent px-6 py-3.5 text-[14.5px] font-semibold text-white shadow-float transition-all hover:bg-accent-hover active:scale-[0.98]"
           >
             <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
               <path d="M8 5v14l11-7z" />
             </svg>
             Watch Demo Video
-          </Link>
+          </a>
           <a
             href="#preview"
             onClick={() => setActivePreview('guest')}
@@ -1082,9 +1370,9 @@ function SiteFooter() {
           </div>
 
           <nav className="flex flex-wrap gap-x-8 gap-y-3 text-[13px] text-ink-soft">
-            <Link to="/demo" className="font-semibold text-accent transition-colors hover:text-accent-hover">
+            <a href="#demo" className="font-semibold text-accent transition-colors hover:text-accent-hover">
               Watch Demo
-            </Link>
+            </a>
             <a href="#preview" className="transition-colors hover:text-ink">
               Interactive Preview
             </a>

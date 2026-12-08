@@ -39,7 +39,18 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
     currency: 'GBP',
     customDomain: '',
   })
-  const [menuMode, setMenuMode] = useState('excel')
+  // Opens on the template, not the upload.
+  //
+  // The operator does not load restaurants' menus - the restaurant does,
+  // having read and confirmed it. That is the whole point of the declaration
+  // on the import screen, and defaulting this to Excel quietly invited the
+  // opposite. It also meant the sheet opened in a state it refused to submit,
+  // which reads as broken rather than incomplete.
+  //
+  // The template puts fifteen placeholder dishes in, so the restaurant opens
+  // to a working app on their first sign-in and replaces them. Upload is
+  // still one click away for the occasions it is wanted.
+  const [menuMode, setMenuMode] = useState('starter')
   const [ownerMode, setOwnerMode] = useState('invite')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -146,7 +157,35 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
   }
 
   return (
-    <Sheet title="Add a restaurant" onClose={onClose} width="max-w-2xl">
+    <Sheet
+      title="Add a restaurant"
+      onClose={onClose}
+      width="max-w-2xl"
+      /* Pinned, not at the bottom of the scroll.
+         ===================================================================
+         This form is long enough to fill an 86vh sheet several times over,
+         and the button used to sit underneath all of it - so the only way to
+         reach the thing that creates the restaurant was to scroll past every
+         menu option, and the line explaining why it was refusing scrolled
+         away with it. From the outside that reads as "it will not let me add
+         a restaurant", with nothing on screen saying what is missing.
+
+         The form="new-restaurant" attribute was already on the button, which
+         is exactly what lets it submit from outside the <form>. Somebody
+         meant to do this; it just never got wired to the Sheet's footer. */
+      footer={
+        <>
+          <Button type="submit" form="new-restaurant" full size="lg" disabled={busy}>
+            {busy ? 'Setting it up…' : 'Create restaurant'}
+          </Button>
+          {/* The button stays pressable and the reason sits under it: a
+              button that is simply dead tells you nothing about why. */}
+          {blocker && !busy && (
+            <p className="mt-2 text-center text-[12px] text-ink-faint">{blocker}</p>
+          )}
+        </>
+      }
+    >
       <form id="new-restaurant" onSubmit={submit} className="space-y-6" noValidate>
         <section className="space-y-4">
           <Legend>The restaurant</Legend>
@@ -296,18 +335,25 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
             name="menu-mode"
             value={menuMode}
             onChange={setMenuMode}
+            /* Template first, upload second.
+               ============================================================
+               The order is the recommendation. The operator provisions the
+               restaurant; the restaurant loads its own menu, having read and
+               confirmed it - which is the entire reason the import screen
+               asks who checked the sheet. Putting "Recommended" on the
+               upload said the opposite of that to the one person reading it.
+               ============================================================ */
             options={[
-              {
-                value: 'excel',
-                label: 'Upload Excel spreadsheet (.xlsx, .xls, .csv)',
-                badge: 'Recommended',
-                hint: 'Drag and drop or select an Excel/CSV file with dishes, prices, categories, and descriptions. Parsed live before saving.',
-              },
               {
                 value: 'starter',
                 label: 'Start from a template',
-                badge: `${STARTER_MENU.length} dishes`,
-                hint: 'Generic placeholder dishes in five sections, so every screen works from the first minute. Replace them later.',
+                badge: 'Recommended',
+                hint: `${STARTER_MENU.length} placeholder dishes in five sections, so the restaurant opens to a working app on their first sign-in and replaces them with their own.`,
+              },
+              {
+                value: 'excel',
+                label: 'Upload Excel spreadsheet (.xlsx, .xls, .csv)',
+                hint: 'Only when the restaurant has checked the sheet and asked you to load it for them. They confirm it before it saves.',
               },
               {
                 value: 'paste',
@@ -346,16 +392,6 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
         </Banner>
       </form>
 
-      <div className="mt-6 border-t border-line pt-5">
-        <Button type="submit" form="new-restaurant" full size="lg" disabled={busy}>
-          {busy ? 'Setting it up…' : 'Create restaurant'}
-        </Button>
-        {/* The button stays pressable and the reason sits under it: a button
-            that is simply dead tells you nothing about why. */}
-        {blocker && !busy && (
-          <p className="mt-2 text-center text-[12px] text-ink-faint">{blocker}</p>
-        )}
-      </div>
     </Sheet>
   )
 }
