@@ -83,23 +83,63 @@ export function slugFromHost(host = '') {
  * looked up in the database before anyone can say whether it is a tenant.
  */
 export function tenantTarget(location = window.location) {
-  if (import.meta.env.DEV) {
-    const override = devOverride(location)
-    if (override) return { kind: 'slug', slug: override }
+  // Platform routes (operator console, public demo page)
+  if (
+    location.pathname &&
+    (location.pathname.startsWith('/admin') ||
+      location.pathname === '/demo' ||
+      location.pathname.startsWith('/demo/'))
+  ) {
+    return { kind: 'platform' }
   }
 
   const hostname = cleanHost(location.hostname)
   if (!hostname) return { kind: 'platform' }
 
-  // Testing over the LAN: no subdomain is reachable by IP, so serve the
-  // platform rather than claiming the address belongs to a restaurant.
+  // Testing over the LAN: no subdomain is reachable by IP, so serve the platform
   if (isBareIp(hostname)) return { kind: 'platform' }
 
+  // 1. A subdomain in the hostname always takes priority (e.g. bobbys.localhost:5173)
+  const hostSlug = slugFromHost(hostname)
+  if (hostSlug) {
+    if (import.meta.env.DEV) rememberOverride(hostSlug)
+    return { kind: 'slug', slug: hostSlug }
+  }
+
+  // 2. Custom domain check (e.g. feastindia.co.uk)
   const apex = apexFor(hostname)
   if (!apex) return { kind: 'host', host: hostname }
 
-  const slug = slugFromHost(hostname)
-  return slug ? { kind: 'slug', slug } : { kind: 'platform' }
+  // 3. In dev mode on plain apex (e.g. localhost:5173), allow ?tenant= override
+  if (import.meta.env.DEV) {
+    const params = new URLSearchParams(location.search)
+    if (params.has('tenant')) {
+      const paramSlug = (params.get('tenant') || '').trim().toLowerCase()
+      if (paramSlug && paramSlug !== 'clear' && paramSlug !== 'none' && paramSlug !== 'platform') {
+        rememberOverride(paramSlug)
+        return { kind: 'slug', slug: paramSlug }
+      } else {
+        rememberOverride(null)
+        return { kind: 'platform' }
+      }
+    }
+
+    // When on root '/' or '/demo' with no tenant query parameter and no subdomain,
+    // always render the platform home rather than locking onto a stale session
+    if (!location.pathname || location.pathname === '/' || location.pathname === '/demo') {
+      return { kind: 'platform' }
+    }
+
+    // For internal tenant routes (e.g. /customer, /login, /waiter), use the remembered tenant
+    try {
+      const remembered = sessionStorage.getItem('tenant-override')
+      if (remembered) return { kind: 'slug', slug: remembered.toLowerCase() }
+    } catch {
+      /* private mode */
+    }
+  }
+
+  return { kind: 'platform' }
 }
 
 /**

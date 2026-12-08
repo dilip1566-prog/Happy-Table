@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAdmin } from '../../admin/context'
-import { DEMO_ADMIN_HINT, USE_MOCK } from '../../data'
 import { isValidEmail } from '../../lib/validate'
 import { Banner, Button, Field, inputClass } from '../../components/ui'
+import { PasswordField } from '../../components/PasswordField'
 
 /**
  * Sign in to the operator console.
@@ -15,7 +15,7 @@ import { Banner, Button, Field, inputClass } from '../../components/ui'
  * password three times.
  */
 export default function SuperAdminLogin() {
-  const { admin, signIn } = useAdmin()
+  const { admin, signIn, signedOutElsewhere, dismissSignedOut } = useAdmin()
   const [form, setForm] = useState({ email: '', password: '' })
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
@@ -31,6 +31,12 @@ export default function SuperAdminLogin() {
   }, [admin, from, navigate])
 
   const emailLooksWrong = touched && form.email.length > 0 && !isValidEmail(form.email)
+
+  // Carry a whole address across, never a half-typed one: a fragment sitting
+  // in the box on the next screen is worse than an empty box.
+  const resetHref = isValidEmail(form.email)
+    ? `/reset?email=${encodeURIComponent(form.email.trim())}`
+    : '/reset'
 
   const set = (field) => (event) => {
     setError(null)
@@ -68,6 +74,20 @@ export default function SuperAdminLogin() {
           </p>
         </div>
 
+          {/* Said out loud, because the alternative is what used to happen:
+              the screen kept showing a name, every save came back "Missing
+              or insufficient permissions", and nobody could tell those two
+              facts were the same fact. A browser holds one Firebase sign-in
+              across all its tabs, so signing in - or failing to - anywhere
+              else ends this one. */}
+          {signedOutElsewhere && (
+            <Banner tone="bad" onDismiss={dismissSignedOut}>
+              You were signed out, because somebody signed in on another tab
+              or window of this browser. Only one account at a time, per
+              browser. Sign in again to carry on.
+            </Banner>
+          )}
+
         <form onSubmit={submit} className="space-y-4" noValidate>
           <Field
             label="Email"
@@ -91,16 +111,27 @@ export default function SuperAdminLogin() {
           </Field>
 
           <Field label="Password">
-            <input
-              type="password"
+            <PasswordField
               autoComplete="current-password"
               required
               value={form.password}
               onChange={set('password')}
               placeholder="••••••••"
-              className={inputClass}
             />
           </Field>
+
+          {/* Quiet and small, but always there. It carries whatever address
+              is already typed, so reaching it costs one tap and no retyping.
+              Without it the only person who can run the platform has no way
+              back in at all — there is no colleague to ask. */}
+          <div className="flex justify-end">
+            <Link
+              to={resetHref}
+              className="text-[12px] text-ink-faint underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
+            >
+              Forgot your password?
+            </Link>
+          </div>
 
           <Button type="submit" full size="lg" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
@@ -111,26 +142,22 @@ export default function SuperAdminLogin() {
           <Banner tone="bad" onDismiss={() => setError(null)}>
             {error}
           </Banner>
-        </div>
 
-        {USE_MOCK && DEMO_ADMIN_HINT && (
-          <div className="rounded-card border border-line bg-sunken p-4">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-              Demo platform admin
-            </p>
-            <p className="tabular text-[13px] text-ink-soft">
-              {DEMO_ADMIN_HINT.email}
-            </p>
-            <p className="tabular text-[13px] text-ink-soft">
-              {DEMO_ADMIN_HINT.password}
-            </p>
-            <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">
-              Demo only. With Firebase connected this checks a{' '}
-              <code>platformAdmins</code> document that no client can write,
-              and the security rules check it again on every read.
-            </p>
-          </div>
-        )}
+          {/* A rejected sign-in is the moment the link is actually wanted,
+              and the moment it is furthest from the eye.
+
+              But not for every rejection. Someone told their account is not
+              the operator has the right password for the wrong door, and
+              offering them a reset sends them round a loop that cannot end.
+              They need their restaurant's address, so that is what they get. */}
+          {error && error.kind !== 'not-admin' && (
+            <Link to={resetHref}>
+              <Button variant="secondary" full size="sm" className="mt-2">
+                Send me a reset link &rarr;
+              </Button>
+            </Link>
+          )}
+        </div>
 
         {/* The wrong-door case, answered before they try their password. */}
         <p className="mt-6 text-center text-[12px] leading-relaxed text-ink-faint">

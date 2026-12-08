@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { createRestaurant } from '../../data'
+import { createRestaurant, recordMenuDeclaration } from '../../data'
 import { PRIMARY_DOMAIN } from '../../tenant/resolve'
 import { slugify, slugProblem } from '../../lib/slug'
 import { isValidEmail } from '../../lib/validate'
@@ -8,6 +8,11 @@ import { STARTER_CATEGORIES, STARTER_MENU } from '../../lib/starterMenu'
 import { usableRows } from '../../lib/menuImport'
 import { Banner, Button, Field, Sheet, inputClass } from '../../components/ui'
 import { MenuPaste, useMenuPaste } from './MenuPaste'
+import {
+  BLANK_DECLARATION,
+  MenuDeclaration,
+  declarationProblem,
+} from '../../components/MenuDeclaration'
 
 /**
  * Create a restaurant.
@@ -34,6 +39,17 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
     currency: 'GBP',
     customDomain: '',
   })
+  // Opens on the template, not the upload.
+  //
+  // The operator does not load restaurants' menus - the restaurant does,
+  // having read and confirmed it. That is the whole point of the declaration
+  // on the import screen, and defaulting this to Excel quietly invited the
+  // opposite. It also meant the sheet opened in a state it refused to submit,
+  // which reads as broken rather than incomplete.
+  //
+  // The template puts fifteen placeholder dishes in, so the restaurant opens
+  // to a working app on their first sign-in and replaces them. Upload is
+  // still one click away for the occasions it is wanted.
   const [menuMode, setMenuMode] = useState('starter')
   const [ownerMode, setOwnerMode] = useState('invite')
   const [busy, setBusy] = useState(false)
@@ -43,6 +59,7 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
   // offers the starter template's as somewhere to put dishes that arrive
   // without one.
   const paste = useMenuPaste({ categories: STARTER_CATEGORIES })
+  const [declaration, setDeclaration] = useState(BLANK_DECLARATION)
   const rows = paste.rows
 
   // Typed subdomain wins; otherwise it follows the name, so the common case
@@ -72,8 +89,16 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
       const problem = passwordProblem(form.ownerPassword)
       if (problem) return problem
     }
-    if (menuMode === 'paste' && !usableRows(rows).length) {
-      return 'Paste at least one dish, or choose another menu option.'
+    if (menuMode === 'paste' || menuMode === 'excel') {
+      if (!usableRows(rows).length) {
+        return 'Upload an Excel file or paste at least one dish, or choose another menu option.'
+      }
+      // Only for a menu that came from the restaurant. The starter menu is
+      // ours and there is nobody there to have checked it; asking them to
+      // vouch for dishes they have never seen would make the record worth
+      // less, not more.
+      const undeclared = declarationProblem(declaration)
+      if (undeclared) return undeclared
     }
     return null
   })()
@@ -104,6 +129,25 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
         initialMenu,
       })
 
+      // After the restaurant exists, because the record lives underneath it.
+      // Non-fatal on purpose, and the opposite of the choice made for an
+      // import into a live restaurant: there the menu is about to appear in
+      // front of guests, so no record means no import. Here the restaurant
+      // has just been created and is not serving anybody yet, and throwing
+      // away a whole provisioning run over the audit write would cost more
+      // than it protects. It is reported rather than swallowed.
+      if (menuMode === 'paste' || menuMode === 'excel') {
+        try {
+          await recordMenuDeclaration(created.id ?? slug, {
+            name: declaration.name,
+            itemCount: usableRows(rows).length,
+            source: 'operator-provisioning',
+          })
+        } catch (declarationError) {
+          console.warn('menu declaration not recorded:', declarationError)
+        }
+      }
+
       onCreated(created)
     } catch (err) {
       setError(err)
@@ -113,7 +157,35 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
   }
 
   return (
-    <Sheet title="Add a restaurant" onClose={onClose} width="max-w-2xl">
+    <Sheet
+      title="Add a restaurant"
+      onClose={onClose}
+      width="max-w-2xl"
+      /* Pinned, not at the bottom of the scroll.
+         ===================================================================
+         This form is long enough to fill an 86vh sheet several times over,
+         and the button used to sit underneath all of it - so the only way to
+         reach the thing that creates the restaurant was to scroll past every
+         menu option, and the line explaining why it was refusing scrolled
+         away with it. From the outside that reads as "it will not let me add
+         a restaurant", with nothing on screen saying what is missing.
+
+         The form="new-restaurant" attribute was already on the button, which
+         is exactly what lets it submit from outside the <form>. Somebody
+         meant to do this; it just never got wired to the Sheet's footer. */
+      footer={
+        <>
+          <Button type="submit" form="new-restaurant" full size="lg" disabled={busy}>
+            {busy ? 'Setting it up…' : 'Create restaurant'}
+          </Button>
+          {/* The button stays pressable and the reason sits under it: a
+              button that is simply dead tells you nothing about why. */}
+          {blocker && !busy && (
+            <p className="mt-2 text-center text-[12px] text-ink-faint">{blocker}</p>
+          )}
+        </>
+      }
+    >
       <form id="new-restaurant" onSubmit={submit} className="space-y-6" noValidate>
         <section className="space-y-4">
           <Legend>The restaurant</Legend>
@@ -263,16 +335,29 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
             name="menu-mode"
             value={menuMode}
             onChange={setMenuMode}
+            /* Template first, upload second.
+               ============================================================
+               The order is the recommendation. The operator provisions the
+               restaurant; the restaurant loads its own menu, having read and
+               confirmed it - which is the entire reason the import screen
+               asks who checked the sheet. Putting "Recommended" on the
+               upload said the opposite of that to the one person reading it.
+               ============================================================ */
             options={[
               {
                 value: 'starter',
                 label: 'Start from a template',
-                badge: `${STARTER_MENU.length} dishes`,
-                hint: 'Generic placeholder dishes in five sections, so every screen works from the first minute. Replace them later.',
+                badge: 'Recommended',
+                hint: `${STARTER_MENU.length} placeholder dishes in five sections, so the restaurant opens to a working app on their first sign-in and replaces them with their own.`,
+              },
+              {
+                value: 'excel',
+                label: 'Upload Excel spreadsheet (.xlsx, .xls, .csv)',
+                hint: 'Only when the restaurant has checked the sheet and asked you to load it for them. They confirm it before it saves.',
               },
               {
                 value: 'paste',
-                label: 'Paste their real menu now',
+                label: 'Paste table text manually',
                 hint: 'Straight out of a spreadsheet. You see what we parsed before anything is saved.',
               },
               {
@@ -283,8 +368,22 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
             ]}
           />
 
-          {menuMode === 'paste' && (
-            <MenuPaste paste={paste} categories={STARTER_CATEGORIES} />
+          {(menuMode === 'excel' || menuMode === 'paste') && (
+            <>
+              <MenuPaste
+                paste={paste}
+                categories={STARTER_CATEGORIES}
+                initialInputMode={menuMode === 'excel' ? 'upload' : 'paste'}
+              />
+
+              {usableRows(rows).length > 0 && (
+                <MenuDeclaration
+                  value={declaration}
+                  onChange={setDeclaration}
+                  itemCount={usableRows(rows).length}
+                />
+              )}
+            </>
           )}
         </section>
 
@@ -293,16 +392,6 @@ export default function NewRestaurantSheet({ onClose, onCreated, taken = [] }) {
         </Banner>
       </form>
 
-      <div className="mt-6 border-t border-line pt-5">
-        <Button type="submit" form="new-restaurant" full size="lg" disabled={busy}>
-          {busy ? 'Setting it up…' : 'Create restaurant'}
-        </Button>
-        {/* The button stays pressable and the reason sits under it: a button
-            that is simply dead tells you nothing about why. */}
-        {blocker && !busy && (
-          <p className="mt-2 text-center text-[12px] text-ink-faint">{blocker}</p>
-        )}
-      </div>
     </Sheet>
   )
 }
@@ -312,13 +401,14 @@ function menuPayload(mode, rows) {
   if (mode === 'starter') {
     return { initialMenu: STARTER_MENU, categories: STARTER_CATEGORIES }
   }
-  if (mode === 'paste') {
+  if (mode === 'paste' || mode === 'excel') {
     const good = usableRows(rows)
     return {
       initialMenu: good.map((row) => ({
         name: row.name,
         price: row.price,
         no: row.no,
+        code: row.code ?? null,
         category: row.category,
         categoryLabel: row.categoryLabel,
         description: row.description,

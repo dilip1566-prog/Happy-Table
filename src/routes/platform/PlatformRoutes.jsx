@@ -24,6 +24,9 @@ export default function PlatformRoutes() {
   return (
     <AdminProvider>
       <Routes>
+        {/* The walkthrough used to live at /demo. It is a section of
+            the landing page now, so an old link lands on the catch-all
+            below and goes home rather than nowhere. */}
         <Route path="/" element={<HappyTableLanding />} />
 
         {/* Public: the sign-in screen itself cannot be behind the guard, or

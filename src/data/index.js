@@ -16,7 +16,7 @@
  * original schema lacked — category, description, diet, spice — so the menu
  * documents need those, and ManagerMenu now writes them.
  */
-export const USE_MOCK = true
+export const USE_MOCK = false
 
 import * as mock from '../mock/store'
 import * as firestore from './firestoreAdapter'
@@ -37,15 +37,28 @@ export const listRestaurants = backend.listRestaurants
 export const signInPlatformAdmin = backend.signInPlatformAdmin
 export const signOutPlatformAdmin = backend.signOutPlatformAdmin ?? (async () => {})
 export const createRestaurant = backend.createRestaurant
+// Who the restaurant is, kept out of the public record. See
+// saveRestaurantContact in firestoreAdapter for why these are separate.
+export const fetchRestaurantContact =
+  backend.fetchRestaurantContact ?? (async () => ({ ownerName: '', email: '', phone: '', notes: '' }))
+export const saveRestaurantContact = backend.saveRestaurantContact ?? (async () => {})
+
 export const updateRestaurant = backend.updateRestaurant
 export const assignRestaurantOwner = backend.assignRestaurantOwner ?? null
 export const fetchRestaurantMenu = backend.fetchRestaurantMenu
 export const addMenuItemToRestaurant = backend.addMenuItemToRestaurant
+/**
+ * Who at a restaurant checked a menu, and when. Write-once; see
+ * recordMenuDeclaration in firestoreAdapter for why it is kept at all.
+ */
+export const recordMenuDeclaration = backend.recordMenuDeclaration ?? (async () => {})
+
 export const bulkAddMenuItems = backend.bulkAddMenuItems
 export const deleteMenuItemFromRestaurant = backend.deleteMenuItemFromRestaurant
+export const fetchRestaurantStaff = backend.fetchRestaurantStaff ?? (async () => [])
 
 /** Shown on the admin sign-in screen while the app runs on demo data. */
-export const DEMO_ADMIN_HINT = backend.DEMO_ADMIN_HINT ?? null
+export const DEMO_ADMIN_HINT = null
 
 // --- realtime (each returns an unsubscribe function) ------------------------
 export const subscribe = backend.subscribe
@@ -64,6 +77,14 @@ export const findSessionByCode = backend.findSessionByCode
 export const suggestAccessCode = backend.suggestAccessCode ?? (() => '')
 export const suggestAccessCodes = backend.suggestAccessCodes ?? (() => [])
 export const rejectTable = backend.rejectTable
+// --- calling a waiter -------------------------------------------------------
+// Two steps on purpose: a waiter claims a call before attending it, so the
+// floor can see who is going. See callWaiter in firestoreAdapter for why.
+export const callWaiter = backend.callWaiter ?? (async () => {})
+export const claimCall = backend.claimCall ?? (async () => {})
+export const releaseCall = backend.releaseCall ?? (async () => {})
+export const completeCall = backend.completeCall ?? (async () => {})
+
 export const addMenuItem = backend.addMenuItem
 export const setItemSoldOut = backend.setItemSoldOut
 export const submitOrder = backend.submitOrder
@@ -73,6 +94,13 @@ export const markTableCleared = backend.markTableCleared
 export const freeTable = backend.freeTable
 
 // --- staff & access ---------------------------------------------------------
+/**
+ * Firebase's own view of who is signed in, which the screens follow rather
+ * than assume. See watchAuthUser in firestoreAdapter for the failure this
+ * exists to prevent.
+ */
+export const watchAuthUser = backend.watchAuthUser ?? (() => () => {})
+
 export const signInWithEmail = backend.signInWithEmail
 export const addStaff = backend.addStaff
 
@@ -84,6 +112,15 @@ export const addStaff = backend.addStaff
 export const sendPasswordReset = backend.sendPasswordReset
 export const checkResetToken = backend.checkResetToken
 export const completePasswordReset = backend.completePasswordReset
+
+/**
+ * A new PIN for somebody who signs in with a username.
+ *
+ * Separate from updateStaff because it is not an edit: no browser can change
+ * another account password, so the live backend issues a brand new account
+ * behind the same username. See resetStaffPin in firestoreAdapter.
+ */
+export const resetStaffPin = backend.resetStaffPin ?? null
 
 export const updateStaff = backend.updateStaff
 export const removeStaff = backend.removeStaff

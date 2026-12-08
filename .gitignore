@@ -8,3 +8,20 @@ serviceAccount.json
 serviceAccount*.json
 *-firebase-adminsdk-*.json
 scripts/.bootstrap.json
+
+# The demo video itself, 48 MB.
+#
+# Kept out of the repository deliberately. Git stores every version of a
+# binary for ever, so a file this size is a decision that cannot be taken
+# back by deleting it later - the history keeps it, and every clone pays for
+# it. The branch exists to be read, and nobody reviewing the code needs the
+# footage.
+#
+# The poster frame beside it IS committed (52 KB), so the landing page still
+# looks right in a fresh checkout; the play button simply has nothing behind
+# it until the file is put back.
+#
+# To restore it, drop the mp4 at this path. To serve it properly in
+# production, upload it to a CDN or YouTube and point the <video> in
+# HappyTableLanding.jsx at that address instead.
+public/demo/*.mp4

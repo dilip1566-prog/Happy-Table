@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "seed": "node scripts/seed.js",
+    "init:restaurant": "node scripts/createInitialRestaurant.js",
     "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
     "deploy:hosting": "vite build && firebase deploy --only hosting"
   },
@@ -16,7 +17,8 @@
     "firebase": "^11.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0"
+    "react-router-dom": "^6.28.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

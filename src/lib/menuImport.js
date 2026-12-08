@@ -46,11 +46,16 @@ const DIET_WORDS = {
   vegetarian: 'veg',
   vegi: 'veg',
   veggie: 'veg',
+  yes: 'veg',
+  y: 'veg',
+  true: 'veg',
   vg: 'vegan',
   vegan: 'vegan',
   plant: 'vegan',
   'plant-based': 'vegan',
   n: 'non-veg',
+  no: 'non-veg',
+  false: 'non-veg',
   nv: 'non-veg',
   'non-veg': 'non-veg',
   nonveg: 'non-veg',
@@ -138,17 +143,21 @@ export const DELIMITER_LABEL = {
 // Reading values
 // ---------------------------------------------------------------------------
 
-/** Accepts "£4.50", "4,50", "4.50 ", "12.95*" and plain 4.5. */
+/** Accepts "£4.50", "4,50", "4.50 ", "12.95*", "₹250", "Rs. 250", "250/-", plain 4.5. */
 export function parsePrice(raw) {
   const cleaned = String(raw ?? '')
-    .replace(/[£$€\s*]/g, '')
+    .trim()
+    .replace(/^(₹|rs\.?|inr|gbp|usd|[£$€])\s*/i, '')
+    .replace(/\s*(₹|rs\.?|inr|gbp|usd|[£$€])$/i, '')
+    .replace(/\/[-=]$/, '')
+    .replace(/[£$€₹\s*]/g, '')
     // A lone comma in a price is a decimal separator, not a thousands mark —
     // nobody's starter costs four thousand pounds.
     .replace(/,(\d{1,2})$/, '.$1')
     .replace(/,/g, '')
   if (!cleaned) return null
   const value = Number(cleaned)
-  return Number.isFinite(value) ? value : null
+  return Number.isFinite(value) && value >= 0 ? value : null
 }
 
 function parseDiet(raw) {
@@ -175,12 +184,23 @@ export function slugifyCategory(label) {
 // ---------------------------------------------------------------------------
 
 const HEADER_PATTERNS = [
-  [/^(#|no\.?|num(ber)?|s\.?\s?no\.?|sr\.?|item\s*no)$/i, 'no'],
-  [/(dish|item|name|product|title)/i, 'name'],
-  [/(price|cost|amount|rate|£|\$|€)/i, 'price'],
-  [/(categor|section|menu|group|course|type of)/i, 'category'],
-  [/(desc|detail|about|ingredient|note)/i, 'description'],
-  [/(diet|veg|allerg)/i, 'diet'],
+  // Dish number or item code (e.g. M003, #, Item No, SKU, Code, PLU, Item Code)
+  [/(^#$|item[-_\s]*code|dish[-_\s]*code|prod(uct)?[-_\s]*code|\bcode\b|item[-_\s]*(id|no\.?|#)|dish[-_\s]*(id|no\.?|#)|\bsku\b|\bplu\b|\bref\b|s\.?\s*no\.?|sr\.?\s*no\.?|\bno\.?\b|\bnumber\b)/i, 'no'],
+
+  // Specific dish / product names (distinct from item codes)
+  [/(dish\s*name|item\s*name|product\s*name|food\s*name|menu\s*item|particulars|\bdish\b|\btitle\b|\bname\b)/i, 'name'],
+
+  // Prices / rates / costs
+  [/(selling\s*price|sales\s*rate|unit\s*price|dine\s*in|takeaway|price|cost|amount|\brate\b|mrp|val|charge|[£$€₹]|rs\.?|inr|gbp|usd)/i, 'price'],
+
+  // Categories / sections
+  [/(categor|section|group|course|dept|department|family|\bclass\b|heading)/i, 'category'],
+
+  // Descriptions
+  [/(desc|detail|ingredient|about|note|comment|portion)/i, 'description'],
+
+  // Diets, vegetarian, allergens
+  [/(diet|veg|vegetarian|vegan|non[-\s]?veg|v\/nv|is[-\s]?veg|allerg)/i, 'diet'],
 ]
 
 function headerRole(label) {
@@ -203,25 +223,48 @@ function looksLikeHeader(fields) {
 }
 
 /**
- * Pasted text as a grid: a header if there is one, and the dish rows.
- *
- * Ragged rows are padded, because a trailing empty column is dropped by most
- * exports and a short row would otherwise shift the mapping for that line
- * alone.
+ * Pasted text as a grid: automatically finds the best header row,
+ * trims any leading metadata/title lines, and pads ragged rows.
  */
 export function parseGrid(text) {
   const source = String(text ?? '')
   const delimiter = delimiterFor(source)
   const lines = source.split(/\r?\n/)
 
-  const parsed = []
+  const rawParsed = []
   lines.forEach((line, index) => {
     if (!line.trim()) return
-    parsed.push({ line: index + 1, fields: splitLine(line, delimiter).map((f) => f.trim()) })
+    const fields = splitLine(line, delimiter).map((f) => f.trim())
+    if (fields.some((f) => f.length > 0)) {
+      rawParsed.push({ line: index + 1, fields })
+    }
   })
 
+  // Look for the best header row within the first 25 non-empty rows.
+  // In real Excel files, the top rows often contain restaurant titles, addresses, or empty cells.
+  let bestHeaderIdx = -1
+  let bestRoleCount = 0
+
+  for (let i = 0; i < Math.min(rawParsed.length, 25); i++) {
+    const fields = rawParsed[i].fields
+    const roles = fields.map(headerRole).filter(Boolean)
+    const hasPrice = fields.some((field) => parsePrice(field) !== null && /\d/.test(field))
+
+    if (!hasPrice && roles.length >= 2) {
+      if (roles.length > bestRoleCount) {
+        bestRoleCount = roles.length
+        bestHeaderIdx = i
+      }
+    }
+  }
+
   let header = null
-  if (parsed.length && looksLikeHeader(parsed[0].fields)) {
+  let parsed = rawParsed
+  if (bestHeaderIdx !== -1) {
+    header = rawParsed[bestHeaderIdx].fields
+    // Discard rows above the header row (company name, title, address, etc.)
+    parsed = rawParsed.slice(bestHeaderIdx + 1)
+  } else if (parsed.length && looksLikeHeader(parsed[0].fields)) {
     header = parsed.shift().fields
   }
 
@@ -247,7 +290,9 @@ function columnStats(grid, index) {
   const prices = values.filter((v) => parsePrice(v) !== null)
   const decimals = values.filter((v) => /\d[.,]\d{1,2}\s*$/.test(v) || /[£$€]/.test(v))
   const integers = values.filter((v) => /^\d{1,4}$/.test(v))
+  const codes = values.filter((v) => /^[a-z]{1,4}[-_]?\d{1,5}$/i.test(v))
   const diets = values.filter((v) => parseDiet(v) !== null)
+  const booleans = values.filter((v) => /^(yes|no|y|n|true|false)$/i.test(v))
   const lengths = values.map((v) => v.length)
 
   return {
@@ -255,7 +300,9 @@ function columnStats(grid, index) {
     priceRatio: prices.length / total,
     decimalRatio: decimals.length / total,
     integerRatio: integers.length / total,
+    codeRatio: codes.length / total,
     dietRatio: diets.length / total,
+    booleanRatio: booleans.length / total,
     avgLength: lengths.reduce((sum, n) => sum + n, 0) / total,
     distinctRatio: new Set(values.map((v) => v.toLowerCase())).size / total,
     values,
@@ -289,69 +336,76 @@ export function guessMapping(grid) {
     taken.add(index)
   }
 
+  const stats = Array.from({ length: grid.width }, (_, index) => columnStats(grid, index))
+
   if (grid.header) {
-    grid.header.forEach((label, index) => claim(headerRole(label), index))
+    grid.header.forEach((label, index) => {
+      const role = headerRole(label)
+      if (role) {
+        const colStat = stats[index]
+        // Guard against mislabeled columns (e.g. "Available" or "Veg" header claiming Category)
+        if (colStat && colStat.booleanRatio >= 0.5 && (role === 'category' || role === 'name' || role === 'price')) {
+          return
+        }
+        claim(role, index)
+      }
+    })
   }
 
-  const stats = Array.from({ length: grid.width }, (_, index) => columnStats(grid, index))
   const free = () =>
     stats.map((s, index) => ({ ...s, index })).filter((s) => !taken.has(s.index))
 
-  // Price: numbers, and preferably with a decimal or a currency symbol. The
-  // rightmost wins a tie, because a trailing price column is far more common
-  // than a leading one.
+  // Price: numbers, preferably with decimals or currency signs.
   if (mapping.price == null) {
     const candidates = free()
-      .filter((s) => s.priceRatio >= 0.6)
+      .filter((s) => s.priceRatio >= 0.25)
       .sort(
         (a, b) =>
           b.decimalRatio - a.decimalRatio ||
-          a.integerRatio - b.integerRatio ||
+          b.priceRatio - a.priceRatio ||
           b.index - a.index
       )
-    claim('price', candidates[0]?.index)
+    if (candidates[0]) {
+      claim('price', candidates[0].index)
+    }
   }
 
-  // Dish number: plain small integers, almost all different, and sitting to
-  // the left of the price. Claimed after price so a column of whole-pound
-  // prices is not mistaken for it.
+  // Dish number or item code (integers, or alphanumeric codes like M003, B001)
   if (mapping.no == null) {
     const candidate = free()
-      .filter((s) => s.integerRatio >= 0.9 && s.distinctRatio >= 0.9 && s.avgLength <= 4)
-      .sort((a, b) => a.index - b.index)[0]
+      .filter((s) => (s.integerRatio >= 0.6 || s.codeRatio >= 0.4) && s.avgLength <= 10 && s.distinctRatio >= 0.5)
+      .sort((a, b) => b.codeRatio - a.codeRatio || a.index - b.index)[0]
     claim('no', candidate?.index)
   }
 
+  // Diet / Vegetarian flag
   if (mapping.diet == null) {
     const candidate = free()
-      .filter((s) => s.dietRatio >= 0.6 && s.avgLength <= 16)
-      .sort((a, b) => b.dietRatio - a.dietRatio)[0]
+      .filter((s) => (s.dietRatio >= 0.4 || s.booleanRatio >= 0.5) && s.avgLength <= 16)
+      .sort((a, b) => b.dietRatio - a.dietRatio || b.booleanRatio - a.booleanRatio)[0]
     claim('diet', candidate?.index)
   }
 
-  // Name: the leftmost column of real text left standing.
+  // Dish name: the leftmost column of real text, avoiding codes, booleans, and prices
   if (mapping.name == null) {
     const candidate = free()
-      .filter((s) => s.avgLength >= 2 && s.filled >= 0.6)
+      .filter((s) => s.avgLength >= 2 && s.filled >= 0.3 && s.codeRatio < 0.4 && s.booleanRatio < 0.3 && s.priceRatio < 0.3)
       .sort((a, b) => a.index - b.index)[0]
-    claim('name', candidate?.index)
+    claim('name', candidate?.index || free()[0]?.index)
   }
 
-  // Description: the wordiest column left. Only if it is clearly wordier
-  // than a name, or every two-column paste gains a description that is
-  // really a section.
+  // Description: the wordiest column left.
   if (mapping.description == null) {
     const candidate = free()
-      .filter((s) => s.avgLength >= 25)
+      .filter((s) => s.avgLength >= 20 && s.booleanRatio < 0.3)
       .sort((a, b) => b.avgLength - a.avgLength)[0]
     claim('description', candidate?.index)
   }
 
-  // Section: short text that repeats. Repetition is the whole signal — a
-  // menu has forty dishes and six sections.
+  // Section / Category: short text that repeats (excluding Yes/No boolean columns & code columns!)
   if (mapping.category == null) {
     const candidate = free()
-      .filter((s) => s.filled >= 0.5 && s.avgLength <= 30 && s.distinctRatio <= 0.6)
+      .filter((s) => s.filled >= 0.3 && s.avgLength <= 35 && s.distinctRatio <= 0.65 && s.booleanRatio < 0.3 && s.codeRatio < 0.3)
       .sort((a, b) => a.distinctRatio - b.distinctRatio)[0]
     claim('category', candidate?.index)
   }
@@ -394,13 +448,15 @@ export function buildRows(grid, mapping, { fallbackCategory = 'mains', fallbackL
     const rawPrice = at(fields, 'price')
     const price = parsePrice(rawPrice)
     const categoryLabel = at(fields, 'category').trim()
-    const noValue = Number(at(fields, 'no'))
+    const rawNo = at(fields, 'no').trim()
+    const noValue = Number(rawNo)
 
     const row = {
       line,
       name,
       price,
       no: Number.isInteger(noValue) && noValue > 0 ? noValue : null,
+      code: rawNo || null,
       categoryLabel: categoryLabel || fallbackLabel,
       category: categoryLabel ? slugifyCategory(categoryLabel) : fallbackCategory,
       description: at(fields, 'description').trim(),

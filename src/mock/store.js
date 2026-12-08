@@ -18,6 +18,13 @@ import { getActiveTenant } from '../tenant/current'
 import { tenantUrl } from '../tenant/resolve'
 import { isValidEmail, normaliseEmail } from '../lib/validate'
 import { passwordProblem } from '../lib/passwords'
+import {
+  looksLikeEmail,
+  normaliseUsername,
+  pinProblem,
+  usernameProblem,
+} from '../lib/staffLogin'
+import { nameMatches } from '../lib/guestName'
 import { slugProblem } from '../lib/slug'
 
 const LATENCY_MS = 180
@@ -169,6 +176,9 @@ function createStore(tenantId) {
       orders: [],
       soldOut: [...(seed.soldOut ?? [])],
       staff: seed.staff(),
+      // Open and claimed waiter calls. Demo data only, so they live and die
+      // with the page like everything else here.
+      calls: [],
       rolePermissions: JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS)),
       // Outstanding set-your-password links. Firebase keeps these itself and
       // mails them out; with no mail server here they are handed back to the
@@ -185,6 +195,7 @@ function createStore(tenantId) {
       inventory: new Set(),
       staff: new Set(),
       access: new Set(),
+      calls: new Set(),
     },
   }
 }
@@ -200,13 +211,21 @@ const S = () => storeFor().state
 /** The active restaurant's listeners. */
 const L = () => storeFor().listeners
 
-const clone = (value) => JSON.parse(JSON.stringify(value))
+// undefined is not JSON, and JSON.parse(undefined) throws somewhere far
+// from whatever forgot to send the field. Treated as absent instead.
+const clone = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
 const wait = (ms = LATENCY_MS) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function payloadFor(target, key) {
   if (key === 'inventory') return { sold_out_items: [...target.state.soldOut] }
   if (key === 'access') return clone(target.state.rolePermissions)
-  return clone(target.state[key])
+  // Open and claimed only, matching the live query. A finished call is
+  // history and belongs in a report, not on the screen of somebody working
+  // a floor.
+  if (key === 'calls') {
+    return clone((target.state.calls ?? []).filter((c) => c.status !== 'done'))
+  }
+  return clone(target.state[key] ?? null)
 }
 
 function snapshotFor(key) {
@@ -266,27 +285,33 @@ function emit(key) {
 function adopt(tenant, incoming) {
   if (!incoming || !tenant) return
   const target = storeFor(tenant)
+  // Spread over the existing state rather than listing the fields.
+  //
+  // This used to name each one, and the trouble with that is silent: add a
+  // collection anywhere in this file and cross-tab sync quietly deletes it,
+  // because adopt rebuilt state without it. That is what happened to `calls`
+  // the day it was added - the guest's phone and the floor plan are usually
+  // different tabs, so the one path that mattered was the one that dropped
+  // it, and the failure arrived as "cannot read properties of undefined"
+  // several layers away from the cause.
+  //
+  // Spreading over the current state also means a field the sender does not
+  // have yet - an older tab left open across a reload - leaves ours alone
+  // instead of blanking it.
   target.state = {
-    tables: incoming.tables,
-    sessions: incoming.sessions,
-    menu: incoming.menu,
-    orders: incoming.orders,
-    soldOut: incoming.soldOut,
-    staff: incoming.staff,
-    rolePermissions: incoming.rolePermissions,
+    ...target.state,
+    ...incoming,
     // Carried across tabs like everything else, or a link issued in the
     // owner's window would be unredeemable in the one the new starter opens.
     resets: incoming.resets ?? [],
   }
   // Notify locally only — re-broadcasting here would put two tabs in an
   // endless echo.
+  // payloadFor, not a second copy of it. The copy that used to live here is
+  // how `calls` ended up filtered in one path and not the other: two
+  // definitions of the same thing, and only one of them got updated.
   for (const key of Object.keys(target.listeners)) {
-    const payload =
-      key === 'inventory'
-        ? { sold_out_items: [...target.state.soldOut] }
-        : key === 'access'
-          ? clone(target.state.rolePermissions)
-          : clone(target.state[key])
+    const payload = payloadFor(target, key)
     for (const callback of target.listeners[key]) callback(payload)
   }
 }
@@ -460,7 +485,7 @@ export function suggestAccessCodes(count) {
 }
 
 /** Resolve a code a guest has typed in. */
-export async function findSessionByCode(code) {
+export async function findSessionByCode(code, name) {
   await wait(160)
   const wanted = String(code ?? '').trim()
 
@@ -476,6 +501,13 @@ export async function findSessionByCode(code) {
     return false
   })
   if (!session) return null
+
+  if (session.party_name && !nameMatches(name, session.party_name)) {
+    // Not "no such code": a guest is far likelier to have spelled it
+    // differently from the waiter than to be trying it on. Carries nothing
+    // identifying, so the party name is never readable without knowing it.
+    return { table_number: null, nameMismatch: true }
+  }
 
   return {
     session_id: session.session_id,
@@ -849,14 +881,33 @@ export function resetAll() {
  * that an address exists but the password is wrong tells them which
  * addresses to keep guessing at.
  */
-export async function signInWithEmail(email, password) {
+export async function signInWithEmail(identifier, secret) {
   await wait(220)
-  const wanted = normaliseEmail(email)
+  const typed = String(identifier ?? '').trim()
+  const given = String(secret ?? '')
+
+  // One box, two kinds of account. An @ is the whole of how it decides, the
+  // same rule the live backend uses.
+  if (!looksLikeEmail(typed)) {
+    const handle = normaliseUsername(typed)
+    if (!handle) throw new Error('Enter your username.')
+    if (!given) throw new Error('Enter your PIN.')
+
+    const refused = 'Username or PIN not recognised.'
+    const person = S().staff.find(
+      (u) => normaliseUsername(u.username) === handle && u.password === given && u.active
+    )
+    if (!person) throw new Error(refused)
+    const { password: _hidden, ...found } = person
+    return found
+  }
+
+  const wanted = normaliseEmail(typed)
   if (!isValidEmail(wanted)) throw new Error('Enter a valid email address.')
-  if (!String(password ?? '')) throw new Error('Enter your password.')
+  if (!given) throw new Error('Enter your password.')
 
   const person = S().staff.find(
-    (u) => normaliseEmail(u.email) === wanted && u.password === password && u.active
+    (u) => normaliseEmail(u.email) === wanted && u.password === given && u.active
   )
   if (!person) throw new Error('Email or password not recognised.')
   const { password: _omit, ...safe } = person
@@ -874,10 +925,40 @@ export async function signInWithEmail(email, password) {
  *
  * Returns the invite when there is one, so the caller can pass it on.
  */
-export async function addStaff({ name, role, email, password }) {
+export async function addStaff({ name, role, email, username, pin, password }) {
   await wait()
   const trimmed = String(name || '').trim()
   if (!trimmed) throw new Error('Name is required.')
+
+  // A username is the instruction to make this a username-and-PIN account.
+  if (String(username ?? '').trim()) {
+    const handle = normaliseUsername(username)
+    const nameIssue = usernameProblem(handle)
+    if (nameIssue) throw new Error(nameIssue)
+
+    const digits = String(pin ?? '').trim()
+    const pinIssue = pinProblem(digits)
+    if (pinIssue) throw new Error(pinIssue)
+
+    if (S().staff.some((u) => normaliseUsername(u.username) === handle)) {
+      throw new Error(
+        'That username is already in use here. Try adding a number or a surname initial.'
+      )
+    }
+
+    const hired = {
+      id: `u_${Date.now().toString(36)}`,
+      name: trimmed,
+      role: role || 'waiter',
+      email: null,
+      username: handle,
+      password: digits,
+      active: true,
+    }
+    S().staff.push(hired)
+    emit('staff')
+    return { id: hired.id, invite: null, username: handle }
+  }
 
   const address = normaliseEmail(email)
   if (!isValidEmail(address)) throw new Error('Enter a valid email address.')
@@ -966,6 +1047,35 @@ export async function updateStaff(id, changes) {
   Object.assign(person, changes)
   emit('staff')
   return { ...person }
+}
+
+/**
+ * A new PIN for somebody who signs in with a username.
+ *
+ * Trivial here, because there is no Firebase Auth to work around. The live
+ * backend has to issue an entirely new account to do the same thing - see
+ * resetStaffPin in firestoreAdapter, which explains why.
+ */
+export async function resetStaffPin(staffId, pin) {
+  await wait(140)
+  const digits = String(pin ?? '').trim()
+
+  const pinIssue = pinProblem(digits)
+  if (pinIssue) throw new Error(pinIssue)
+
+  const person = S().staff.find((u) => u.id === staffId)
+  if (!person) throw new Error('That person no longer exists.')
+  if (!person.username) {
+    throw new Error(
+      'They sign in with an email address, so only they can change their own ' +
+        'password. Send them a set-password link instead.'
+    )
+  }
+
+  person.password = digits
+  person.mustSetPassword = false
+  emit('staff')
+  return { id: person.id, username: person.username }
 }
 
 export async function removeStaff(id) {
@@ -1503,4 +1613,129 @@ export async function deleteMenuItemFromRestaurant(restaurantId, dishId) {
   }
 
   emitFor(restaurantId, 'menu')
+}
+
+
+/**
+ * Demo stand-in for the menu declaration. Keeps the shape and the refusal so
+ * the screens behave the same; there is nowhere durable to put it here.
+ */
+export async function recordMenuDeclaration(restaurantId, { name } = {}) {
+  await wait(120)
+  const person = String(name ?? '').trim()
+  if (person.length < 2) throw new Error('Enter the name of the person who checked it.')
+  return { confirmedBy: person, created_at: new Date() }
+}
+
+
+// ---------------------------------------------------------------------------
+// Calling a waiter
+//
+// Same two steps as the live backend: a waiter claims a call before attending
+// it, so the floor can see who is going. See callWaiter in firestoreAdapter
+// for why that second tap earns its place.
+// ---------------------------------------------------------------------------
+
+export async function callWaiter({ tableNumber, sessionId, reason = null }) {
+  await wait(160)
+
+  const table = String(tableNumber ?? '').trim()
+  if (!table) throw new Error('No table to call from.')
+  if (!sessionId) throw new Error('Only a seated table can call a waiter.')
+
+  // One open call per table. Tapping five times does not make a table five
+  // times more urgent, and five rows for table 9 is worse than one.
+  const existing = S().calls.find(
+    (c) => c.table_number === table && c.status !== 'done'
+  )
+  if (existing) return { id: existing.id, alreadyOpen: true }
+
+  const call = {
+    id: `call_${Date.now().toString(36)}`,
+    table_number: table,
+    session_id: sessionId,
+    reason: reason || null,
+    status: 'open',
+    claimed_by: null,
+    claimed_at: null,
+    done_at: null,
+    created_at: new Date(),
+  }
+
+  S().calls.push(call)
+  emit('calls')
+  return { id: call.id, alreadyOpen: false }
+}
+
+export async function claimCall(callId, staff) {
+  await wait(120)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  if (call.status === 'done') throw new Error('That call has already been dealt with.')
+  if (call.status === 'claimed' && call.claimed_by?.id !== staff?.id) {
+    throw new Error(`${call.claimed_by?.name ?? 'Somebody else'} is already going.`)
+  }
+
+  call.status = 'claimed'
+  call.claimed_by = staff ? { id: staff.id, name: staff.name, role: staff.role } : null
+  call.claimed_at = new Date()
+  emit('calls')
+  return { id: call.id }
+}
+
+export async function releaseCall(callId) {
+  await wait(100)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  call.status = 'open'
+  call.claimed_by = null
+  call.claimed_at = null
+  emit('calls')
+}
+
+export async function completeCall(callId) {
+  await wait(100)
+  const call = S().calls.find((c) => c.id === callId)
+  if (!call) throw new Error('That call has gone.')
+  call.status = 'done'
+  call.done_at = new Date()
+  emit('calls')
+}
+
+
+/**
+ * Contact details, demo stand-in. Held in the registry entry rather than a
+ * separate collection; there is no security boundary to model here.
+ */
+export async function fetchRestaurantContact(restaurantId) {
+  await wait(120)
+  const tenant = tenantDef(restaurantId)
+  const contact = tenant?.contact ?? {}
+  return {
+    ownerName: contact.ownerName ?? tenant?.ownerName ?? '',
+    email: contact.email ?? tenant?.ownerEmail ?? '',
+    phone: contact.phone ?? '',
+    notes: contact.notes ?? '',
+  }
+}
+
+export async function saveRestaurantContact(restaurantId, changes = {}) {
+  await wait(140)
+  const tenant = tenantDef(restaurantId)
+  if (!tenant) throw new Error('No such restaurant.')
+  tenant.contact = {
+    ownerName: String(changes.ownerName ?? '').trim(),
+    email: String(changes.email ?? '').trim(),
+    phone: String(changes.phone ?? '').trim(),
+    notes: String(changes.notes ?? '').trim(),
+  }
+}
+
+
+/**
+ * There is no Firebase here, so there is nothing to fall out of step with.
+ * Present so the providers can subscribe unconditionally.
+ */
+export function watchAuthUser() {
+  return () => {}
 }

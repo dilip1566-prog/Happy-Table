@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/context'
-import { USE_MOCK, subscribe } from '../data'
 import { useRestaurant } from '../tenant/context'
-import { roleLabel } from '../auth/permissions'
 import { isValidEmail } from '../lib/validate'
+import { looksLikeEmail, usernameProblem } from '../lib/staffLogin'
+import { areaForRole, canonical, inArea } from '../lib/staffArea'
 import { Banner, Button, Field, inputClass } from '../components/ui'
+import { PasswordField } from '../components/PasswordField'
 
 /** Which screen this person should land on, in order of preference. */
 const HOME_BY_PERMISSION = [
@@ -15,6 +16,7 @@ const HOME_BY_PERMISSION = [
   ['menu.view', '/manager/menu'],
   ['reports.sales', '/manager/sales'],
   ['staff.manage', '/manager/people'],
+  ['staff.pin', '/manager/people'],
 ]
 
 const ROUTE_PERMISSION = {
@@ -26,32 +28,66 @@ const ROUTE_PERMISSION = {
   '/kitchen': 'orders.view',
 }
 
-function landingFor(requested, can) {
-  const needed = requested ? ROUTE_PERMISSION[requested] : null
-  if (requested && (!needed || can(needed))) return requested
+/**
+ * Where to send somebody who has just signed in.
+ *
+ * The tables above are written under /manager, the canonical name; an owner
+ * arriving at /owner/people is read against /manager/people, and the answer
+ * is written back out under whichever word belongs to their role.
+ *
+ * The rewrite is applied to the remembered destination as well as the
+ * default. Signing out of /owner leaves /owner as the remembered
+ * destination, and the next person on that tablet is usually a waiter - who
+ * would then be looking at the word the owner asked us to remove, which is
+ * the same confusion the other way round.
+ */
+function landingFor(requested, can, role) {
+  const forRole = (path) => inArea(path, areaForRole(role))
+
+  const needed = requested ? ROUTE_PERMISSION[canonical(requested)] : null
+  if (requested && (!needed || can(needed))) return forRole(requested)
 
   const match = HOME_BY_PERMISSION.find(([permission]) => can(permission))
-  return match ? match[1] : '/'
+  return match ? forRole(match[1]) : '/'
 }
 
 /**
- * Staff sign-in: email address and password.
+ * Staff sign-in. One box, two kinds of account.
  *
- * The address is checked for shape before anything is sent, so a typo comes
- * back instantly instead of as a rejected sign-in — the two failures look
- * identical to a tired person and only one of them is worth retyping the
- * password for.
+ * ===========================================================================
+ * An owner or a manager signs in with an email address and a password.
+ * A waiter or a cook signs in with a first name and a PIN.
+ * ===========================================================================
+ *
+ * The reason there is one box rather than two tabs is the person standing at
+ * it. A waiter does not know, and should not have to know, that the app
+ * thinks of their login as a different kind of thing from the manager's. They
+ * know their name is Rishi and their number is 4821. So the box takes
+ * whatever they have, and the only thing that decides which door it opens is
+ * whether what they typed contains an @ — the one difference nobody gets
+ * wrong by accident.
+ *
+ * Everything below the box follows that choice. Typing an email offers a
+ * password reset, because a reset email can reach them. Typing a username
+ * does not, because there is no address to send it to — it says who to ask
+ * instead, which is the true answer and the one a dead-end link would hide.
  */
 export default function Login() {
   const restaurant = useRestaurant()
   const [params] = useSearchParams()
-  // Carried here by the reset screen, so someone who has just set a password
-  // is not asked to type their own address back in immediately afterwards.
-  const [form, setForm] = useState({ email: params.get('email') ?? '', password: '' })
+
+  // Two ways to be prefilled. ?email= is carried here by the reset screen so
+  // somebody who has just set a password is not asked to type their own
+  // address straight back in. ?u= exists so a tablet at the pass can be
+  // bookmarked for the person who works it.
+  const [form, setForm] = useState({
+    identifier: params.get('email') ?? params.get('u') ?? '',
+    secret: '',
+  })
   const [touched, setTouched] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const { signIn, user, can, ready } = useAuth()
+  const { signIn, user, can, ready, signedOutElsewhere, dismissSignedOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -62,16 +98,20 @@ export default function Login() {
     // The remembered destination belongs to whoever was here last. Sending the
     // next person to a page their role cannot open greets them with a padlock,
     // so fall back to the first screen they actually have.
-    navigate(landingFor(requested, can), { replace: true })
+    navigate(landingFor(requested, can, user.role), { replace: true })
   }, [user, ready, requested, can, navigate])
 
-  const emailLooksWrong = touched && form.email.length > 0 && !isValidEmail(form.email)
+  const typed = form.identifier.trim()
+  const byEmail = looksLikeEmail(typed)
+
+  // Only complain about something that is trying to be an address. A waiter
+  // halfway through typing "rishi" is not making a mistake.
+  const emailLooksWrong = touched && byEmail && !isValidEmail(typed)
+  const usernameLooksWrong = touched && !byEmail && typed.length > 0 && Boolean(usernameProblem(typed))
 
   // Only pass an address on that is worth prefilling. Half an email in the
   // box on the next screen is worse than an empty one.
-  const resetHref = isValidEmail(form.email)
-    ? `/reset?email=${encodeURIComponent(form.email.trim())}`
-    : '/reset'
+  const resetHref = isValidEmail(typed) ? `/reset?email=${encodeURIComponent(typed)}` : '/reset'
 
   const set = (field) => (event) => {
     setError(null)
@@ -82,18 +122,25 @@ export default function Login() {
     event.preventDefault()
     setTouched(true)
 
-    if (!isValidEmail(form.email)) {
+    if (byEmail && !isValidEmail(typed)) {
       setError(new Error('Enter a valid email address.'))
       return
+    }
+    if (!byEmail) {
+      const problem = usernameProblem(typed)
+      if (problem) {
+        setError(new Error(problem))
+        return
+      }
     }
 
     setBusy(true)
     setError(null)
     try {
-      await signIn(form.email, form.password)
+      await signIn(typed, form.secret)
     } catch (err) {
       setError(err)
-      setForm((f) => ({ ...f, password: '' }))
+      setForm((f) => ({ ...f, secret: '' }))
     } finally {
       setBusy(false)
     }
@@ -109,63 +156,102 @@ export default function Login() {
           </p>
         </div>
 
+          {/* Said out loud, because the alternative is what used to happen:
+              the screen kept showing a name, every save came back "Missing
+              or insufficient permissions", and nobody could tell those two
+              facts were the same fact. A browser holds one Firebase sign-in
+              across all its tabs, so signing in - or failing to - anywhere
+              else ends this one. */}
+          {signedOutElsewhere && (
+            <Banner tone="bad" onDismiss={dismissSignedOut}>
+              You were signed out, because somebody signed in on another tab
+              or window of this browser. Only one account at a time, per
+              browser. Sign in again to carry on.
+            </Banner>
+          )}
+
         <form onSubmit={submit} className="space-y-4" noValidate>
           <Field
-            label="Email"
-            hint={emailLooksWrong ? 'That does not look like an email address' : null}
+            label="Email or username"
+            hint={
+              emailLooksWrong
+                ? 'That does not look like an email address'
+                : usernameLooksWrong
+                  ? usernameProblem(typed)
+                  : 'Managers use their email. Everyone else, just your first name.'
+            }
           >
             <input
-              type="email"
+              // Deliberately not type="email": the browser would refuse to
+              // submit "rishi" and show its own message, which is wrong here.
+              type="text"
               autoComplete="username"
-              inputMode="email"
               autoCapitalize="none"
               spellCheck="false"
               required
-              value={form.email}
-              onChange={set('email')}
+              value={form.identifier}
+              onChange={set('identifier')}
               onBlur={() => setTouched(true)}
-              aria-invalid={emailLooksWrong || undefined}
-              placeholder="you@restaurant.co.uk"
-              className={`${inputClass} ${emailLooksWrong ? 'border-state-late' : ''}`}
+              aria-invalid={emailLooksWrong || usernameLooksWrong || undefined}
+              placeholder="rishi"
+              className={`${inputClass} ${
+                emailLooksWrong || usernameLooksWrong ? 'border-state-late' : ''
+              }`}
             />
           </Field>
 
-          <Field label="Password">
-            <input
-              type="password"
+          {/* The label follows what they typed, so the field asks for the
+              thing they actually have in their head. */}
+          <Field label={byEmail ? 'Password' : 'PIN'}>
+            <PasswordField
               autoComplete="current-password"
               required
-              value={form.password}
-              onChange={set('password')}
-              placeholder="••••••••"
-              className={inputClass}
+              // A numeric keypad for a PIN on a phone, and the full keyboard
+              // for a password. inputMode rather than type="number", which
+              // would strip a leading zero.
+              inputMode={byEmail ? 'text' : 'numeric'}
+              value={form.secret}
+              onChange={set('secret')}
+              placeholder={byEmail ? '••••••••' : '••••'}
             />
           </Field>
 
-          {/* Quiet and small, but always there. It carries whatever address is
-              already typed, so reaching it costs one tap and no retyping. */}
-          <div className="flex justify-end">
-            <Link
-              to={resetHref}
-              className="text-[12px] text-ink-faint underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
-            >
-              Forgot your password?
-            </Link>
-          </div>
+          {/* Only where it can actually help. A username has no inbox, so a
+              reset link would be a door onto a wall. */}
+          {byEmail && (
+            <div className="flex justify-end">
+              <Link
+                to={resetHref}
+                className="text-[12px] text-ink-faint underline decoration-line-strong underline-offset-2 transition-colors hover:text-ink"
+              >
+                Forgot your password?
+              </Link>
+            </div>
+          )}
 
           <Button type="submit" full size="lg" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </Button>
         </form>
 
-        {/* First shift, no password yet. Without this line the only route in
-            is a link labelled for a password they have never had. */}
-        <p className="mt-3.5 text-center text-[12px] leading-relaxed text-ink-faint">
-          First time signing in?{' '}
-          <Link to={resetHref} className="font-semibold text-accent hover:underline">
-            Set your password
-          </Link>
-        </p>
+        {byEmail ? (
+          /* First shift, no password yet. Without this line the only route in
+             is a link labelled for a password they have never had. */
+          <p className="mt-3.5 text-center text-[12px] leading-relaxed text-ink-faint">
+            First time signing in?{' '}
+            <Link to={resetHref} className="font-semibold text-accent hover:underline">
+              Set your password
+            </Link>
+          </p>
+        ) : (
+          /* The honest answer, rather than a link that cannot work. Whoever
+             is on shift can issue a new PIN from the People screen in about
+             ten seconds, which is faster than any email would be anyway. */
+          <p className="mt-3.5 text-center text-[12px] leading-relaxed text-ink-faint">
+            Forgotten your PIN? Ask your manager — they can set a new one on the
+            spot.
+          </p>
+        )}
 
         <div className="mt-4 min-h-[52px]">
           <Banner tone="bad" onDismiss={() => setError(null)}>
@@ -174,80 +260,15 @@ export default function Login() {
 
           {/* A rejected sign-in is the moment the link is actually wanted, and
               the moment it is furthest from the eye. Repeat it here rather
-              than make them hunt back up the form. */}
-          {error && (
+              than make them hunt back up the form — but again, only for the
+              door where it leads somewhere. */}
+          {error && byEmail && (
             <Link to={resetHref}>
               <Button variant="secondary" full size="sm" className="mt-2">
                 Set or reset your password &rarr;
               </Button>
             </Link>
           )}
-        </div>
-
-        {USE_MOCK && <DemoAccounts />}
-      </div>
-    </div>
-  )
-}
-
-/**
- * Visible only while the app runs on demo data. The addresses live in the
- * seed file, and this reads them from there rather than hard-coding a second
- * copy that could drift — and it disappears entirely once USE_MOCK is false.
- */
-function DemoAccounts() {
-  const [staff, setStaff] = useState([])
-
-  useEffect(() => {
-    const unsubscribe = subscribe('staff', setStaff)
-    return unsubscribe // STRICT UNMOUNT
-  }, [])
-
-  if (!staff.length) return null
-
-  return (
-    <div className="mt-7 rounded-card border border-line bg-sunken p-4">
-      <p className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-        {/* "Starting", not "password": anyone who has walked the reset flow
-            has changed theirs, and this list would otherwise be confidently
-            wrong about them until the next reload. */}
-        Demo accounts &middot; starting password{' '}
-        <span className="tabular text-accent">demo1234</span>
-      </p>
-      <ul className="space-y-1.5">
-        {staff
-          .filter((person) => person.active)
-          .map((person) => (
-            <li key={person.id} className="text-[13px]">
-              <span className="text-ink-soft">{person.email}</span>{' '}
-              <span className="text-ink-faint">&mdash; {roleLabel(person.role)}</span>
-            </li>
-          ))}
-      </ul>
-      <p className="mt-3 text-[11px] leading-relaxed text-ink-faint">
-        Demo only. Passwords are checked in the browser here — real sign-in
-        must move server-side before this goes near a till.
-      </p>
-
-      {/* Guests never sign in, so their screens need a way in from somewhere
-          while the design is being reviewed. */}
-      <div className="mt-4 border-t border-line pt-4">
-        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-faint">
-          Guest screens (no sign-in)
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            to="/customer"
-            className="rounded-pill border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink"
-          >
-            Guest front door
-          </Link>
-          <Link
-            to="/customer/3"
-            className="rounded-pill border border-line-strong bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink"
-          >
-            Table 3 — as if scanned
-          </Link>
         </div>
       </div>
     </div>

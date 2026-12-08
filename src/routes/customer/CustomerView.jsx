@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { findSessionByCode, knockOnTable, submitOrder } from '../../data'
+import { findSessionByCode, submitOrder } from '../../data'
 import { useTableStatus } from '../../hooks/useTables'
 import { useMenu } from '../../hooks/useMenu'
 import { useInventory } from '../../hooks/useInventory'
@@ -8,10 +8,10 @@ import { useMyOrders } from '../../hooks/useActiveOrders'
 import { useCategories, useRestaurant } from '../../tenant/context'
 import { formatMoney } from '../../lib/format'
 import { Banner, Button, Sheet, Spinner, inputClass } from '../../components/ui'
+import { CallWaiter } from './CallWaiter'
 import DishCard from './DishCard'
 import CartSheet from './CartSheet'
 import OrderTracker from './OrderTracker'
-import WaitingRoom from './WaitingRoom'
 
 /**
  * /customer/:tableId — the guest's phone, and the same page on a tablet.
@@ -30,9 +30,27 @@ export default function CustomerView() {
   const restaurant = useRestaurant()
   const categories = useCategories()
 
-  // No table in the URL means nobody has been seated yet: the menu is open to
-  // read, but nothing can be sent to the kitchen until a code is entered.
-  const browsing = !tableId
+  // What unlocks ordering is a code from a waiter, and nothing else.
+  //
+  // It used to be the table in the URL, which meant scanning the sticker was
+  // enough — and a sticker is readable by anyone walking past the window.
+  // Now a scan opens the menu to read and leaves it there; the waiter takes a
+  // name, the app draws a code, and redeeming that code is what opens the
+  // kitchen.
+  //
+  // Per device and per tab, deliberately. Each phone on the table redeems for
+  // itself, which is what lets a party of eight run separate tabs, and
+  // nothing survives the browser closing.
+  const [unlocked, setUnlocked] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('guest-access-v1')
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+
+  const browsing = !tableId || unlocked?.table !== String(tableId)
   const { table, loading: tableLoading } = useTableStatus(tableId)
   const { menu, loading: menuLoading } = useMenu()
   const { soldOutItems, isSoldOut } = useInventory()
@@ -69,23 +87,16 @@ export default function CustomerView() {
   // they tap Add. Dismissible — reading the menu never requires a code.
   const [codeOpen, setCodeOpen] = useState(() => !tableId)
 
-  const knocked = useRef(false)
-  useEffect(() => {
-    if (browsing || knocked.current) return
-    knocked.current = true
-    knockOnTable(tableId).catch(setError)
-  }, [browsing, tableId])
+  // Nothing happens when a guest scans. No knock, no request to be let in,
+  // no row appearing on the floor plan — scanning is reading a menu, and a
+  // menu that announces every passer-by to the host stand is a menu that
+  // trains staff to ignore it.
 
   // Once a code lands the route gains a table, and the sheet that asked for
   // it has nothing left to ask — without this it stays open over the menu.
   useEffect(() => {
     if (!browsing) setCodeOpen(false)
   }, [browsing])
-
-  const [wasSeated, setWasSeated] = useState(false)
-  useEffect(() => {
-    if (status === 'occupied') setWasSeated(true)
-  }, [status])
 
   // A dish that sells out while sitting in a cart is removed from it.
   const soldOutKey = soldOutItems.join('|')
@@ -117,14 +128,20 @@ export default function CustomerView() {
   }, [menu, query, searching])
 
   const grouped = useMemo(() => {
-    const map = new Map(categories.map((c) => [c.id, []]))
-    for (const item of menu) {
-      if (!map.has(item.category)) map.set(item.category, [])
-      map.get(item.category).push(item)
+    const map = new Map()
+    for (const c of categories) {
+      map.set(c.id, { label: c.label || c.id, items: [] })
     }
-    return categories.map((c) => ({ ...c, items: map.get(c.id) ?? [] })).filter(
-      (c) => c.items.length
-    )
+    for (const item of menu) {
+      const catId = item.category || 'mains'
+      if (!map.has(catId)) {
+        map.set(catId, { label: item.categoryLabel || catId, items: [] })
+      }
+      map.get(catId).items.push(item)
+    }
+    return Array.from(map.entries())
+      .map(([id, data]) => ({ id, label: data.label, items: data.items }))
+      .filter((c) => c.items.length > 0)
   }, [menu, categories])
 
   const lines = useMemo(
@@ -223,8 +240,18 @@ export default function CustomerView() {
     )
   }
 
+  // No waiting room any more. A guest holding a code was handed it by a
+  // waiter standing in front of them, so there is nobody left to wait for.
+  //
+  // Reaching here means the code was accepted but the table record has not
+  // caught up yet — a moment of lag between two writes, not a state anyone
+  // should be made to read a paragraph about.
   if (!browsing && status !== 'occupied') {
-    return <WaitingRoom tableId={tableId} status={status} wasSeated={wasSeated} />
+    return (
+      <div className="grid min-h-full place-items-center">
+        <Spinner label="Opening your table" />
+      </div>
+    )
   }
 
   return (
@@ -382,6 +409,13 @@ export default function CustomerView() {
         </div>
       )}
 
+      {/* Only for a guest who has redeemed a code. A QR sticker is readable
+          from the pavement, so a browse-only visitor who could ring the bell
+          is a bell rung by people who are not in the building. */}
+      {!browsing && sessionId && (
+        <CallWaiter tableNumber={tableId} sessionId={sessionId} />
+      )}
+
       {browsing && (
         <div className="pb-safe fixed inset-x-0 bottom-0 z-40 px-4">
           <button
@@ -401,9 +435,17 @@ export default function CustomerView() {
               ? { code: match.tab_code, label: match.tab_label, table: match.table_number }
               : null
             setTab(next)
+
+            // The redeemed code itself, which is what now unlocks ordering.
+            // Written before navigating, because the route change remounts
+            // this component and it reads the flag on the way up.
+            const access = { table: String(match.table_number), at: Date.now() }
+            setUnlocked(access)
+
             try {
               if (next) sessionStorage.setItem('guest-tab-v1', JSON.stringify(next))
               else sessionStorage.removeItem('guest-tab-v1')
+              sessionStorage.setItem('guest-access-v1', JSON.stringify(access))
             } catch {
               /* private mode — they just lose the split on a refresh */
             }
@@ -513,31 +555,41 @@ function Legend() {
  * it is the acknowledgement, not a password.
  */
 function CodeSheet({ onClose, onFound }) {
+  const [name, setName] = useState('')
   const [code, setCode] = useState('')
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState(null)
   const [found, setFound] = useState(null)
+  const [wrongName, setWrongName] = useState(false)
+
+  const ready = name.trim().length >= 2 && code.trim().length >= 2
 
   /**
-   * The code is checked as it is typed, so the moment it is right the guest
-   * sees whose table they are joining and goes straight through. A correct
-   * code should not then need a button press to confirm what it already is.
+   * Checked as it is typed, so a guest who has got both right goes straight
+   * through rather than hunting for a button to confirm what the screen
+   * already knows.
+   *
+   * Note what is NOT shown until both match: the party's name. The waiter
+   * wrote it down and the guest is being asked to produce it, so echoing it
+   * back off the code alone would hand over the answer and leave the name
+   * doing no work at all.
    */
   useEffect(() => {
-    const entered = code.trim()
-    if (entered.length < 2) {
+    if (!ready) {
       setFound(null)
+      setWrongName(false)
       return
     }
 
     let cancelled = false
     setChecking(true)
 
-    findSessionByCode(entered)
+    findSessionByCode(code.trim(), name.trim())
       .then((match) => {
         if (cancelled) return
         if (match?.table_number) {
           setFound(match)
+          setWrongName(false)
           setError(null)
           // A breath so the name registers before the menu replaces it.
           setTimeout(() => {
@@ -545,6 +597,7 @@ function CodeSheet({ onClose, onFound }) {
           }, 650)
         } else {
           setFound(null)
+          setWrongName(Boolean(match?.nameMismatch))
         }
       })
       .catch((err) => !cancelled && setError(err))
@@ -554,45 +607,88 @@ function CodeSheet({ onClose, onFound }) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code])
+  }, [code, name, ready])
 
   const submit = async (event) => {
     event?.preventDefault()
-    const entered = code.trim()
-    if (entered.length < 2) return
+    if (!ready) return
 
     if (found?.table_number) return onFound(found)
 
-    setError(`Code ${entered} is not open yet. Ask your server for the number.`)
+    // Two different dead ends needing two different answers: one is "go and
+    // ask again", the other is "you are at the right table, try the
+    // spelling". Collapsing them sends half the guests on the wrong errand.
+    if (wrongName) {
+      setError(
+        `That code is open, but not under “${name.trim()}”. Check how your waiter spelled it.`
+      )
+      return
+    }
+
+    setError(`Code ${code.trim()} is not open yet. Ask your server for the number.`)
     setCode('')
   }
 
   return (
-    <Sheet title={found ? `${found.party_name ?? 'Your table'} · Table No ${found.table_number}` : 'Your table code'} width="max-w-sm" onClose={onClose}>
+    <Sheet title={found ? `${found.party_name ?? 'Your table'} · Table No ${found.table_number}` : 'Your name and code'} width="max-w-sm" onClose={onClose}>
       <form onSubmit={submit}>
         <p className="text-[15px] font-medium leading-relaxed text-ink">
-          Please key in your code — or ask your waiter for the code number.
+          Your first name and the code your waiter gave you.
         </p>
         <p className="mt-2 text-[13px] leading-relaxed text-ink-faint">
-          You can browse the whole menu without one. The code is only needed to
+          You can browse the whole menu without them. Both are only needed to
           send an order to the kitchen.
         </p>
 
-        <input
-          autoFocus
-          value={code}
-          onChange={(event) => {
-            setError(null)
-            setCode(event.target.value.replace(/\D/g, '').slice(0, 3))
-          }}
-          inputMode="numeric"
-          autoComplete="off"
-          aria-label="Table code"
-          // Dashes, not a sample number. At this size a grey "65" reads as a
-          // value that is already filled in, and the guest types nothing.
-          placeholder="– –"
-          className={`${inputClass} tabular mt-5 h-16 text-center text-[30px] font-bold tracking-[0.3em] placeholder:font-normal placeholder:tracking-[0.2em] placeholder:text-ink-faint/50`}
-        />
+        <label className="mt-5 block">
+          <span className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-faint">
+            First name
+          </span>
+          <input
+            autoFocus
+            value={name}
+            onChange={(event) => {
+              setError(null)
+              setName(event.target.value.slice(0, 40))
+            }}
+            autoComplete="given-name"
+            autoCapitalize="words"
+            spellCheck="false"
+            aria-label="Your first name"
+            placeholder="As you gave it to the waiter"
+            className={`${inputClass} h-13 text-[17px] ${wrongName ? 'border-state-late' : ''}`}
+          />
+        </label>
+
+        <label className="mt-3.5 block">
+          <span className="mb-1.5 block text-[12px] font-semibold uppercase tracking-[0.06em] text-ink-faint">
+            Table code
+          </span>
+          <input
+            value={code}
+            onChange={(event) => {
+              setError(null)
+              setCode(event.target.value.replace(/\D/g, '').slice(0, 3))
+            }}
+            inputMode="numeric"
+            autoComplete="off"
+            aria-label="Table code"
+            // Dashes, not a sample number. At this size a grey "65" reads as
+            // a value already filled in, and the guest types nothing.
+            placeholder="– –"
+            className={`${inputClass} tabular h-16 text-center text-[30px] font-bold tracking-[0.3em] placeholder:font-normal placeholder:tracking-[0.2em] placeholder:text-ink-faint/50`}
+          />
+        </label>
+
+        {/* Said at the moment it happens, not only on submit — a guest who
+            has typed both and is staring at a screen that has not moved
+            needs to be told why. */}
+        {wrongName && !found && (
+          <p className="rise mt-3 rounded-control border border-state-late/35 bg-state-late-bg px-4 py-3 text-[13px] leading-relaxed text-state-late">
+            That code is open, but not under &ldquo;{name.trim()}&rdquo;. Check
+            how your waiter spelled it, or ask them again.
+          </p>
+        )}
 
         {found && (
           <p className="rise mt-3 rounded-control border border-state-ready/35 bg-state-ready-bg px-4 py-3 text-center">
@@ -609,10 +705,10 @@ function CodeSheet({ onClose, onFound }) {
           full
           size="xl"
           className="mt-3"
-          disabled={checking || code.trim().length < 2}
+          disabled={checking || !ready}
           onClick={submit}
         >
-          {checking ? 'Checking…' : found ? 'Start ordering' : 'Check code'}
+          {checking ? 'Checking…' : found ? 'Start ordering' : 'Check'}
         </Button>
 
         <button

@@ -10,10 +10,12 @@ import {
   suggestAccessCodes,
 } from '../../data'
 import { useTables } from '../../hooks/useTables'
+import { useCalls } from '../../hooks/useCalls'
 import { useSessions } from '../../hooks/useSessions'
 import { useTicker } from '../../hooks/useTicker'
 import { useAuth } from '../../auth/context'
 import { minutesSince } from '../../lib/format'
+import { CallsStrip } from './CallsStrip'
 import {
   Banner,
   Button,
@@ -37,6 +39,9 @@ import {
 export default function ManagerDashboard() {
   const { tables, pending, occupied, needsClearing, free, loading } = useTables()
   const { sessions } = useSessions()
+  // Tables asking for somebody. Above everything else on the screen, because
+  // it is the only thing here that is a person waiting rather than a state.
+  const { calls, byTable: callsByTable } = useCalls()
   const { can, user } = useAuth()
   useTicker(20000)
 
@@ -162,6 +167,11 @@ export default function ManagerDashboard() {
       )}
       {done && <Banner tone="good">{done}</Banner>}
 
+      {/* Between the counts and the room, which is where somebody's eye goes
+          next: the numbers say what the floor is doing, this says who is
+          waiting on it, and the tables below are where they are sitting. */}
+      <CallsStrip calls={calls} canAttend={can('floor.view')} />
+
       <section>
         <SectionTitle
           hint={
@@ -183,6 +193,7 @@ export default function ManagerDashboard() {
               session={sessionFor(table)}
               selected={selected.includes(table.table_number)}
               canSeat={canSeat}
+              call={callsByTable.get(String(table.table_number)) ?? null}
               onSelect={() => toggle(table.table_number)}
               onOpen={() => setOpenTableId(table.id)}
               onDismiss={() => rejectTable(table.table_number).catch(setError)}
@@ -248,7 +259,7 @@ export default function ManagerDashboard() {
 // Tile
 // ---------------------------------------------------------------------------
 
-function TableTile({ table, session, selected, canSeat, onSelect, onOpen, onDismiss }) {
+function TableTile({ table, session, selected, canSeat, call, onSelect, onOpen, onDismiss }) {
   const { status, table_number: number, seats } = table
   const waiting = status === 'pending_approval'
   const busy = status === 'occupied'
@@ -283,6 +294,30 @@ function TableTile({ table, session, selected, canSeat, onSelect, onOpen, onDism
       }`}
     >
       <span className={`absolute inset-y-0 left-0 w-1 ${edge}`} />
+
+      {/* The strip at the top of the page is where a call gets dealt with.
+          This is only so that somebody looking at the room, rather than at
+          the list, can see which table it is. Claimed calls are marked more
+          quietly: somebody is already on their way. */}
+      {call && (
+        <span
+          title={
+            call.status === 'claimed'
+              ? `${call.claimed_by?.name ?? 'Somebody'} is going`
+              : 'Waiting for a waiter'
+          }
+          className={`absolute right-2 top-2 grid size-6 place-items-center rounded-full text-[13px] ${
+            call.status === 'claimed'
+              ? 'bg-raised text-ink-faint'
+              : 'pulse-soft bg-accent text-white'
+          }`}
+        >
+          {call.status === 'claimed' ? '✓' : '⚑'}
+          <span className="sr-only">
+            {call.status === 'claimed' ? 'a waiter is going' : 'waiting for a waiter'}
+          </span>
+        </span>
+      )}
 
       <button
         onClick={handleClick}
@@ -376,23 +411,42 @@ function SeatPartyDialog({ tables, sessions, busy, onCancel, onSeat }) {
   // while they are typing the party name.
   const [code, setCode] = useState(() => {
     try {
-      return suggestAccessCode()
+      const res = suggestAccessCode(sessions)
+      return typeof res === 'string' && res ? res : '51'
     } catch {
-      return ''
+      return '51'
     }
   })
+
+  useEffect(() => {
+    if (!code || code === '[object Promise]') {
+      Promise.resolve(suggestAccessCode(sessions)).then((val) => {
+        if (val) setCode(String(val))
+      })
+    }
+  }, [sessions, code])
 
   // Drawn once per choice rather than per render, or the numbers the waiter
   // is reading out would reshuffle under them mid-sentence.
   const [splitCodes, setSplitCodes] = useState([])
   useEffect(() => {
-    if (paying !== 'separate') return setSplitCodes([])
+    if (paying !== 'separate') {
+      setSplitCodes([])
+      return
+    }
     try {
-      setSplitCodes(suggestAccessCodes(payers))
+      const res = suggestAccessCodes(payers, sessions)
+      if (Array.isArray(res)) {
+        setSplitCodes(res)
+      } else {
+        Promise.resolve(res).then((arr) => {
+          if (Array.isArray(arr)) setSplitCodes(arr)
+        })
+      }
     } catch {
       setSplitCodes([])
     }
-  }, [paying, payers])
+  }, [paying, payers, sessions])
 
   const tabs =
     paying === 'separate'

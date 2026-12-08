@@ -67,6 +67,24 @@ export const PERMISSIONS = [
     hint: 'Add staff and change what each role can do',
     sensitive: true,
   },
+  /**
+   * Split out from staff.manage on purpose.
+   *
+   * "The new waiter has forgotten his PIN" happens at six o'clock on a
+   * Saturday, to whoever is on shift. If the only person who can fix it is
+   * the owner, the fix is a waiter borrowing somebody else's login — which is
+   * worse than anything this permission risks.
+   *
+   * It stops short of staff.manage in the two ways that matter: it cannot
+   * touch the permission matrix, and it cannot hand anyone a manager's or an
+   * owner's account. The security rules enforce both independently.
+   */
+  {
+    id: 'staff.pin',
+    group: 'People',
+    label: 'Add waiters & reset their PIN',
+    hint: 'Issue a username and a PIN to floor and kitchen staff. Not managers.',
+  },
 ]
 
 export const PERMISSION_GROUPS = [...new Set(PERMISSIONS.map((p) => p.group))]
@@ -90,6 +108,9 @@ export const ROLES = [
 export const DEFAULT_ROLE_PERMISSIONS = {
   owner: [...ALL_PERMISSIONS],
 
+  // A manager runs service, which now includes getting a new starter signed
+  // in mid-shift. They still cannot see the takings or change what any role
+  // is allowed to do.
   manager: ALL_PERMISSIONS.filter((id) => id !== 'reports.sales' && id !== 'staff.manage'),
 
   waiter: ['floor.view', 'floor.seat', 'floor.link', 'floor.clear'],

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { signInWithEmail, subscribe } from '../data'
+import { signInWithEmail, subscribe, watchAuthUser } from '../data'
 import { AuthContext } from './context'
 
 const STORAGE_KEY = 'service-session-v1'
@@ -27,6 +27,38 @@ export function AuthProvider({ children }) {
 
   const [rolePermissions, setRolePermissions] = useState({})
   const [ready, setReady] = useState(false)
+  // Same reasoning as AdminProvider, which carries the long version: one
+  // Firebase sign-in per browser, one app session per tab, and the app
+  // session is the one that can be wrong. A tablet at the pass showing a
+  // waiter's name while every write is refused is the worst version of this,
+  // because nobody on a busy floor diagnoses it - they just decide the app
+  // is broken.
+  const [signedOutElsewhere, setSignedOutElsewhere] = useState(false)
+
+  useEffect(() => {
+    let first = true
+    return watchAuthUser((firebaseUser) => {
+      if (first) {
+        first = false
+        if (firebaseUser) return
+      }
+
+      if (firebaseUser) {
+        setSignedOutElsewhere(false)
+        return
+      }
+
+      setUser((current) => {
+        if (current) setSignedOutElsewhere(true)
+        return null
+      })
+      try {
+        sessionStorage.removeItem(STORAGE_KEY)
+      } catch {
+        /* non-fatal */
+      }
+    })
+  }, []) // STRICT UNMOUNT
 
   useEffect(() => {
     const unsubscribe = subscribe('access', (map) => {
@@ -38,6 +70,7 @@ export function AuthProvider({ children }) {
 
   const signIn = async (email, password) => {
     const person = await signInWithEmail(email, password)
+    setSignedOutElsewhere(false)
     setUser(person)
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(person))
@@ -62,6 +95,9 @@ export function AuthProvider({ children }) {
     return {
       user,
       ready,
+      /** True once a sign-in elsewhere has ended this one. */
+      signedOutElsewhere,
+      dismissSignedOut: () => setSignedOutElsewhere(false),
       signIn,
       signOut,
       granted,
@@ -70,7 +106,7 @@ export function AuthProvider({ children }) {
       canAny: (...ids) => ids.some((id) => granted.has(id)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, rolePermissions, ready])
+  }, [user, rolePermissions, ready, signedOutElsewhere])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

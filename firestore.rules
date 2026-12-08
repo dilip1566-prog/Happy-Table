@@ -50,11 +50,40 @@ service cloud.firestore {
       return isStaff(rid) && roleOf(rid) in ['owner', 'manager'];
     }
 
-    // Us, not them. Written once by the seeder's --admin flag, or by hand
-    // in the console; never writable from the app.
+    // The one address that may run the platform.
+    //
+    // Kept in a function so it appears exactly once. Changing operator means
+    // changing this line and re-publishing — deliberately a deployment, not
+    // a setting, because anything editable from the app is editable by
+    // anyone who reaches the app.
+    function superAdminEmail() {
+      return 'dilip1566@gmail.com';
+    }
+
+    // Us, not them.
+    //
+    // Normally proved by a document at platformAdmins/{uid}, which no client
+    // can forge. The email is the bootstrap: a brand new project has no such
+    // document and no way to create the first one, so the named account is
+    // recognised directly until its record exists.
+    //
+    // READ THIS BEFORE PUBLISHING. Firebase email/password signup does NOT
+    // verify that whoever registers an address owns it, and this project's
+    // web API key ships in the browser bundle. So this line is safe only
+    // while a Firebase Auth account for that address ALREADY EXISTS and is
+    // one you control. If it does not exist, anyone who reads these rules
+    // can register it and become the platform administrator.
+    //
+    // Check Authentication -> Users in the console before you publish.
     function isPlatformAdmin() {
       return request.auth != null
-        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+        && (
+          exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
+          || (
+            request.auth.token.email != null
+            && request.auth.token.email.lower() == superAdminEmail()
+          )
+        );
     }
 
     // --- the restaurant record -------------------------------------------
@@ -133,6 +162,58 @@ service cloud.firestore {
         allow delete: if false;                    // cancel, do not erase
       }
 
+      // --- private: the operator's own notes on a restaurant -----------------
+      //
+      // The record above is public, and has to be - a guest resolves a
+      // subdomain before signing in to anything. So an owner's mobile number
+      // cannot live on it. This is where it goes instead.
+      //
+      // Platform admin only, for read as well as write. Not the restaurant's
+      // own owner: this is our contact book, not theirs, and it is the sort
+      // of document that quietly acquires a note about a difficult
+      // conversation. Nothing here is ever sent to a guest or a staff
+      // member's screen.
+      match /private/{docId} {
+        allow read, write: if isPlatformAdmin();
+      }
+
+      // --- calls: a table asking for somebody ---------------------------------
+      //
+      // A guest taps once and every floor device lights up. The document
+      // holds a table number, an optional one-word reason, and the name of
+      // whoever said they would go. No personal data of any kind, which is
+      // what makes the open read below acceptable - a guest has to be able
+      // to see that their own call was picked up.
+      //
+      // A guest may raise one and may never touch it again. Only staff claim
+      // and complete, which matters because claimed_by is what the whole
+      // floor trusts when it decides not to walk over.
+      match /calls/{callId} {
+        allow read: if true;
+
+        // The session check is the whole gate. A QR sticker is readable from
+        // the pavement, so without it anybody passing the window could ring
+        // the bell on a table they are not sitting at. Pinning the shape as
+        // well as the session stops a guest filing a call that arrives
+        // pre-claimed by a waiter who knows nothing about it.
+        allow create: if isStaff(rid)
+          || (
+            request.resource.data.status == 'open'
+            && request.resource.data.claimed_by == null
+            && request.resource.data.table_number is string
+            && request.resource.data.session_id is string
+            && exists(/databases/$(database)/documents/restaurants/$(rid)/sessions/$(request.resource.data.session_id))
+            && get(/databases/$(database)/documents/restaurants/$(rid)/sessions/$(request.resource.data.session_id)).data.status == 'active'
+          );
+
+        allow update: if isStaff(rid);
+
+        // Marked done, never removed. How long calls waited is the number an
+        // owner will look at every morning, and it cannot be recovered from
+        // rows that were thrown away.
+        allow delete: if false;
+      }
+
       // --- config: inventory and the permission matrix ----------------------
       match /config/{docId} {
         // Guests read the 86 list so sold-out dishes grey out live.
@@ -148,14 +229,35 @@ service cloud.firestore {
 
       // --- staff ------------------------------------------------------------
       match /staff/{uid} {
-        // Staff see their colleagues; guests see nobody. Email addresses and
-        // roles are not public.
-        allow read: if isStaff(rid);
+        // Staff see their colleagues; platform admins can inspect any restaurant's
+        // staff list from the operator console; guests see nobody.
+        allow read: if isStaff(rid) || isPlatformAdmin();
 
-        // Only the owner hires, changes roles, or deactivates. Note a person
-        // cannot edit their own record — that would let a waiter promote
-        // themselves.
-        allow create, delete: if isOwner(rid) || isPlatformAdmin();
+        // The owner and the platform hire anybody. A manager may hire, retire
+        // and re-PIN floor and kitchen staff, and nobody else.
+        //
+        // Why a manager at all: "the new waiter has forgotten his PIN"
+        // happens at six o'clock on a Saturday, and if the only person who
+        // can fix it is the owner then the real fix is a waiter borrowing
+        // somebody else's login. That is worse than anything this allows.
+        //
+        // The role check is on BOTH the stored document and the incoming one,
+        // which is what stops the obvious attack: a manager cannot create an
+        // owner, cannot promote a waiter to manager, and cannot reach into a
+        // manager's or the owner's record at all. The app enforces the same
+        // thing for the sake of a readable error message; this file is what
+        // actually enforces it.
+        allow create: if isOwner(rid) || isPlatformAdmin()
+          || (
+            isManagerUp(rid)
+            && request.resource.data.role in ['waiter', 'kitchen']
+          );
+
+        allow delete: if isOwner(rid) || isPlatformAdmin()
+          || (
+            isManagerUp(rid)
+            && resource.data.role in ['waiter', 'kitchen']
+          );
 
         // One exception, as narrow as it can be written: on first sign-in a
         // person may clear their OWN mustSetPassword flag, and change
@@ -170,10 +272,86 @@ service cloud.firestore {
         // someone who signed in weeks ago.
         allow update: if isOwner(rid) || isPlatformAdmin()
           || (
+            isManagerUp(rid)
+            && resource.data.role in ['waiter', 'kitchen']
+            && request.resource.data.role in ['waiter', 'kitchen']
+          )
+          || (
             request.auth != null
             && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustSetPassword'])
             && request.resource.data.mustSetPassword == false
+          );
+      }
+
+      // --- menuDeclarations: who checked the menu, and when -------------------
+      //
+      // A menu carries allergen-adjacent information. If a diner is ever
+      // harmed, the question is who put that information on the screen and
+      // on what basis, and these documents are the answer.
+      //
+      // Write-once. There is no update and no delete anywhere in this block,
+      // for anybody, including a platform admin: an audit trail that can be
+      // tidied up afterwards is not an audit trail, and the one occasion it
+      // would be edited is the one occasion it matters. A wrong declaration
+      // is corrected by making another, and both remain.
+      //
+      // Not readable by guests. It names a member of the restaurant's staff
+      // and is nobody else's business.
+      match /menuDeclarations/{declarationId} {
+        allow read: if isStaff(rid) || isPlatformAdmin();
+        allow create: if isManagerUp(rid) || isPlatformAdmin();
+        allow update, delete: if false;
+      }
+
+      // --- logins: a username, and the account behind it ---------------------
+      //
+      // A waiter signs in with "rishi" and four digits, because a restaurant
+      // with twenty waiters does not have twenty work email addresses. Firebase
+      // Auth only understands email addresses, so each username is backed by a
+      // made-up one on a subdomain nothing ever delivers mail to, and this
+      // collection is the map between the two.
+      //
+      // It exists rather than the address simply being derived from the name
+      // because a browser cannot change another account's password. Resetting a
+      // forgotten PIN therefore means pointing the username at a brand new
+      // account, and only a stored mapping can be repointed.
+      //
+      // READ THIS BEFORE WIDENING ANYTHING HERE. The document holds a username,
+      // a made-up address and a role. It holds no PIN, no name and no personal
+      // data of any kind, and it must stay that way, because `get` is open to
+      // the whole internet — a sign-in box has to resolve a typed name before
+      // anybody is authenticated, which is necessarily before any rule here
+      // can know who they are.
+      match /logins/{username} {
+        // `get` and not `read`. The difference is the point: anybody may ask
+        // about one username they already know, and nobody may ask for the
+        // list. So a stranger cannot stand outside and enumerate the staff,
+        // which is all the protection a guessable first name could ever have.
+        allow get: if true;
+        allow list: if isStaff(rid) || isPlatformAdmin();
+
+        // Same two-sided role check as the staff documents above, for the same
+        // reason — and with one extra consequence worth naming: repointing a
+        // manager's username would lock that manager out, even though it could
+        // not promote anybody. The check on resource.data.role prevents it.
+        allow create: if isOwner(rid) || isPlatformAdmin()
+          || (
+            isManagerUp(rid)
+            && request.resource.data.role in ['waiter', 'kitchen']
+          );
+
+        allow update: if isOwner(rid) || isPlatformAdmin()
+          || (
+            isManagerUp(rid)
+            && resource.data.role in ['waiter', 'kitchen']
+            && request.resource.data.role in ['waiter', 'kitchen']
+          );
+
+        allow delete: if isOwner(rid) || isPlatformAdmin()
+          || (
+            isManagerUp(rid)
+            && resource.data.role in ['waiter', 'kitchen']
           );
       }
     }
@@ -184,34 +362,32 @@ service cloud.firestore {
       // Readable by the account itself so the operator console can check.
       allow read: if request.auth != null && request.auth.uid == uid;
 
-      // Never writable from a client. This is the line the whole tenancy
-      // model rests on: no account can promote itself to platform admin, so
-      // no restaurant can reach another restaurant's data.
-      allow write: if false;
+      // -------------------------------------------------------------------
+      // This is the line the whole tenancy model rests on.
+      // -------------------------------------------------------------------
+      // Membership of this collection grants read and write across EVERY
+      // restaurant on the platform. So the only account that may create a
+      // record here is the one named in superAdminEmail(), creating its own,
+      // once — which is what the console's sign-in does on first use.
+      //
+      // It previously read:
+      //
+      //     allow create: if request.auth != null && request.auth.uid == uid;
+      //
+      // which let any signed-in account create its own record and promote
+      // itself to platform administrator. Since anyone can register an
+      // account on a project whose web API key is in the browser bundle,
+      // that was open to the internet.
+      //
+      // Nothing may edit or remove a record from a client at all. Revoking a
+      // platform admin is a console action, on purpose: it should be hard,
+      // deliberate, and impossible to do by accident from a web page.
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == superAdminEmail();
 
-      // -------------------------------------------------------------------
-      // ONE-TIME BOOTSTRAP — deliberately committed in disarmed form.
-      // -------------------------------------------------------------------
-      // A brand new project has no platform admin, and the line above means
-      // no client can create the first one. The options are an Admin SDK key
-      // (scripts/seed.js), writing the document by hand in the console, or
-      // temporarily pasting the block below into the console WITH a real
-      // address and a near-future date, claiming once, then publishing this
-      // file again to close it.
-      //
-      // It stays commented out here on purpose. This repository is public,
-      // and an armed window plus a known address is a standing invitation —
-      // Firebase Email/Password signup does NOT verify that the person
-      // registering an address owns it, so anyone holding the project's web
-      // API key could register the named address themselves, provided no
-      // account for it exists yet. The window is only safe while the account
-      // already exists and is one you control.
-      //
-      //   allow create: if request.auth != null
-      //     && request.auth.uid == uid
-      //     && request.auth.token.email == 'you@example.com'
-      //     && request.time < timestamp.date(2026, 1, 1);
-      //   allow update, delete: if false;
+      allow update, delete: if false;
     }
 
     // Anything not matched above is denied.
